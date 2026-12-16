@@ -9,6 +9,7 @@ Small apps, one per folder, published together at
 | Putt Count | [`puttcount/`](puttcount) | /puttcount/ | static |
 | OnCall Schedule | [`oncall/`](oncall) | /oncall/ | Vite build |
 | KidView | [`kidview/`](kidview) | /kidview/ (downloads only) | Android apps + home server, released from a PC ([how](kidview/RELEASING.md)) |
+| Broadside Brethren | (none here) | the landing page's tile: Download for Windows / Download for Android | a Unity game, built on a PC; its files are in the `broadside-brethren` Release ([how](#broadside-brethren)) |
 
 ## How deployment works
 
@@ -49,6 +50,25 @@ the landing page.
 The site is served from a custom domain, so its root is `/`. A built app's
 `base` is `/<folder>/` — **not** `/MyApps/<folder>/`, which would only be
 right when serving from the default `enachealex.github.io/MyApps/` URL.
+
+## Broadside Brethren
+
+The co-op pirate game (its project is `Co-op Pirate Game`, next to this repo). It has no folder
+here: its downloads are too big for the site (GitHub refuses files over 100 MB), so they live
+in one GitHub Release of this repo, tag **`broadside-brethren`**, marked as a pre-release.
+The tile's two buttons link straight to its files:
+
+- `BroadsideBrethren-Windows.zip`: the Windows game folder, zipped
+- `BroadsideBrethren.apk`: the Android app
+
+To put out a new build, upload the new files over the old ones. The links stay the same:
+
+```bash
+gh release upload broadside-brethren BroadsideBrethren-Windows.zip BroadsideBrethren.apk --clobber -R enachealex/MyApps
+```
+
+Keep it a **pre-release**. Putt Count's download button reads this repo's *latest* release,
+and a pre-release is never the latest.
 
 ## Android APKs
 

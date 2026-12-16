@@ -175,6 +175,8 @@ footer a{color:var(--accent);text-decoration:none;}
 #sheet-title{font-size:22px;line-height:1.15;margin:2px 0 0;letter-spacing:-0.02em;}
 .sheet-desc{color:var(--dim);font-size:15px;margin:0 0 20px;}
 .sheet-actions{display:flex;flex-direction:column;gap:10px;}
+/* Several download buttons (an app's `downloads`) sit in the row as equals. */
+#sheet-dl-slot.multi{display:contents;}
 .btn{
   display:flex;align-items:center;justify-content:center;gap:9px;
   min-height:52px;padding:0 18px;border-radius:12px;
@@ -185,6 +187,7 @@ footer a{color:var(--accent);text-decoration:none;}
 .btn:focus-visible{outline:3px solid var(--accent);outline-offset:2px;}
 .btn-primary{background:var(--accent);border-color:var(--accent);color:#08111F;}
 .btn-primary:hover{filter:brightness(1.08);}
+.btn[hidden]{display:none;}
 .btn[disabled]{opacity:.45;cursor:not-allowed;}
 .btn[disabled]:hover{border-color:var(--border);}
 .sheet-note{
@@ -342,6 +345,11 @@ footer a{color:var(--accent);text-decoration:none;}
      asset     file extension to look for in that release (default ".apk")
      getPage   url is a page of downloads rather than a web app: the sheet
                shows one "Get the apps" button instead of Open + Download
+     downloads files to download instead of a web app: one button each,
+               [{ label, asset }], from the GitHub Release `release`
+               ({ repo, tag }). Updating means uploading new files to that
+               same release, so the links never change.
+     note      a line under those buttons (how to install, say)
    Descriptions marked TODO are placeholders — replace them.             */
 const APPS = [
   { name:"Putt Count", category:"Scorekeeping", url:"puttcount/", color:"#3DDC91", offline:true,
@@ -357,6 +365,13 @@ const APPS = [
 
   { name:"KidView", category:"Family", url:"kidview/", color:"#6C4BF4", getPage:true,
     description:"A safer YouTube for kids, run from your own home computer. Parents choose what's allowed — topics, words, channels and watching times — from the parent app or dashboard. Apps for Android; the dashboard installs on iPhone." },
+
+  { name:"Broadside Brethren", category:"Games", color:"#C0392B", icon:"icons/broadside-brethren.png",
+    release:{ repo:"enachealex/MyApps", tag:"broadside-brethren" },
+    downloads:[ { label:"Download for Windows", asset:"BroadsideBrethren-Windows.zip" },
+                { label:"Download for Android", asset:"BroadsideBrethren.apk" } ],
+    note:"Playtest build. Windows: unzip it and run BroadsideBrethren.exe (if SmartScreen warns, choose More info, then Run anyway). Android: allow installs from your browser when asked.",
+    description:"A co-op pirate game. Sail with friends in split screen on one PC or together online: trade between ports, take contracts, and fight ships and forts with your broadsides. A playtest for Windows PCs and Android phones." },
 
   { name:"Chillist",          category:"Music",     url:"#", color:"#4C8DFF", description:"TODO — one line about Chillist." },
   { name:"Maintenance Tracker", category:"Home",      url:"https://maintenance.thejumpvault.com/", color:"#FFB84C", description:"TODO — one line about Maintenance Tracker." },
@@ -469,6 +484,18 @@ function latestRelease(repo){
     .then((r) => (r.ok ? r.json() : null))
     .catch(() => null);
   releaseCache.set(repo, p);
+  return p;
+}
+
+/* One release by its tag (an app's `downloads`), cached the same way. */
+function taggedRelease(repo, tag){
+  const key = repo + "@" + tag;
+  if (releaseCache.has(key)) return releaseCache.get(key);
+  const p = fetch("https://api.github.com/repos/" + repo + "/releases/tags/" + encodeURIComponent(tag),
+                  { headers:{ Accept:"application/vnd.github+json" } })
+    .then((r) => (r.ok ? r.json() : null))
+    .catch(() => null);
+  releaseCache.set(key, p);
   return p;
 }
 
@@ -634,6 +661,7 @@ function openSheet(app, fromEl){
   openBtn.textContent = !real ? "Not published yet" : app.getPage ? "Get the apps" : "Open app";
   openBtn.classList.toggle("btn-primary", !!real);
   openBtn.setAttribute("aria-disabled", real ? "false" : "true");
+  openBtn.hidden = !!app.downloads;               // (nothing to open: it is downloaded)
 
   mountDemo(app);
 
@@ -648,7 +676,28 @@ function openSheet(app, fromEl){
   const slot = document.getElementById("sheet-dl-slot");
   const note = document.getElementById("sheet-note");
 
-  if (app.getPage){
+  slot.classList.toggle("multi", !!app.downloads);
+  if (app.downloads){
+    const r = app.release;
+    const base = "https://github.com/" + r.repo + "/releases/download/" + encodeURIComponent(r.tag) + "/";
+    slot.replaceChildren(...app.downloads.map((d) => {
+      const el = downloadControl({ href: base + encodeURIComponent(d.asset), label: d.label, disabled:false });
+      el.classList.add("btn-primary");
+      return el;
+    }));
+    delete note.dataset.tone;
+    note.textContent = app.note || "";
+    taggedRelease(r.repo, r.tag).then((rel) => {
+      if (openId !== app.name || !rel) return;     // a different sheet opened meanwhile
+      const sizes = app.downloads.map((d) => {
+        const a = (rel.assets || []).find((x) => x.name === d.asset);
+        return a ? d.label.replace(/^Download for /, "") + " " + fmtSize(a.size) : "";
+      });
+      [rel.name || rel.tag_name, ...sizes, fmtDate(rel.published_at)]
+        .filter(Boolean)
+        .forEach((t) => { const li = document.createElement("li"); li.textContent = t; meta.appendChild(li); });
+    });
+  } else if (app.getPage){
     slot.replaceChildren();                      // the button above already leads to the downloads
     delete note.dataset.tone;
     note.textContent = "";
