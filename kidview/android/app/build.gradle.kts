@@ -17,7 +17,10 @@ android {
     namespace = "com.family.kidview"
     compileSdk = 36
 
+    sourceSets["main"].kotlin.directories.add("../shared")
     defaultConfig {
+        val releaseKey = rootProject.file("../server/release-key.txt").readText().trim()
+        buildConfigField("String", "RELEASE_KEY", "\"$releaseKey\"")
         applicationId = "com.thejumpvault.kidview"
         minSdk = 26
         targetSdk = 36
@@ -63,6 +66,7 @@ tasks.withType<KotlinCompile> {
 }
 
 dependencies {
+    testImplementation(libs.junit)
     implementation(platform(libs.compose.bom))
     implementation(libs.compose.ui)
     implementation(libs.compose.foundation)
@@ -71,6 +75,7 @@ dependencies {
     implementation(libs.lifecycle.viewmodel.compose)
     implementation(libs.media3.exoplayer)
     implementation(libs.media3.ui)
+    implementation(libs.media3.okhttp)
     implementation(libs.coil.compose)
     implementation(libs.coil.network)
     implementation(libs.okhttp)

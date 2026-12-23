@@ -17,35 +17,44 @@ import java.util.Locale
  */
 object Watching {
 
-    /** Remember what the server said. [o] is a /api/home or /api/library response. */
-    fun save(ctx: Context, o: JSONObject) {
+    private fun boot(ctx: Context) = android.provider.Settings.Global.getInt(
+        ctx.contentResolver, android.provider.Settings.Global.BOOT_COUNT, -1)
+
+    /** Reject late responses from an older request or another pairing. */
+    @Synchronized
+    fun save(ctx: Context, o: JSONObject, api: Api): Boolean {
         val p = Prefs(ctx)
-        p.lastPaused = o.optBoolean("paused")
-        o.optJSONArray("off_periods")?.let {
-            p.offPeriods = it.toString()
-            p.periodsUntil = o.optLong("periods_until")
-        }
+        if (api.token == null || api.token != p.token || o.optLong("policy_us") < p.policyStamp) return false
+        p.applyPolicy(o, boot(ctx))
+        return true
     }
 
-    private fun now() = System.currentTimeMillis() / 1000
+    private fun time(ctx: Context, grant: OfflineAccess) =
+        grant.time(System.currentTimeMillis() / 1000, android.os.SystemClock.elapsedRealtime() / 1000, boot(ctx))
 
-    private fun periods(p: Prefs): List<LongArray>? {
-        val text = p.offPeriods ?: return null
-        val arr = runCatching { JSONArray(text) }.getOrNull() ?: return null
-        return List(arr.length()) { i -> arr.getJSONArray(i).let { longArrayOf(it.getLong(0), it.getLong(1)) } }
+    fun permitted(ctx: Context): Set<String> {
+        val p = Prefs(ctx)
+        if (p.token == null || periods(p) == null) return emptySet()
+        val grant = p.access
+        return grant.validIds(time(ctx, grant))
     }
+
+    private fun periods(p: Prefs): List<LongArray>? = runCatching {
+        val arr = JSONArray(p.offPeriods ?: return null)
+        List(arr.length()) { i -> arr.getJSONArray(i).let { longArrayOf(it.getLong(0), it.getLong(1)) } }
+    }.getOrNull()
 
     fun pausedNow(ctx: Context): Boolean {
         val p = Prefs(ctx)
-        val list = periods(p)
-        if (list == null || now() >= p.periodsUntil) return p.lastPaused
-        return list.any { now() >= it[0] && now() < it[1] }
+        val now = time(ctx, p.access) ?: return true
+        if (now >= p.periodsUntil) return true
+        return periods(p)?.any { now >= it[0] && now < it[1] } ?: true
     }
 
-    /** When watching comes back, if it's off now and we know. */
     fun backAt(ctx: Context): Long? {
         val p = Prefs(ctx)
-        val end = periods(p)?.firstOrNull { now() >= it[0] && now() < it[1] }?.get(1) ?: return null
+        val now = time(ctx, p.access) ?: return null
+        val end = periods(p)?.firstOrNull { now >= it[0] && now < it[1] }?.get(1) ?: return null
         return end.takeIf { it < p.periodsUntil }
     }
 

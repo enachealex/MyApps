@@ -15,6 +15,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -166,7 +167,8 @@ fun Tag(text: String, tone: Tone) {
 @Composable
 fun Thumb(api: ParentApi?, id: String, width: Int = 112) {
     AsyncImage(
-        model = api?.thumbnail(id), contentDescription = null, contentScale = ContentScale.Crop,
+        imageLoader = api?.connection?.loader(LocalContext.current) ?: coil3.SingletonImageLoader.get(LocalContext.current),
+        model = api?.thumbnail(LocalContext.current, id), contentDescription = null, contentScale = ContentScale.Crop,
         modifier = Modifier.width(width.dp).aspectRatio(16f / 9f).clip(RoundedCornerShape(8.dp)).background(Color(0xFFE9E6F2)),
     )
 }

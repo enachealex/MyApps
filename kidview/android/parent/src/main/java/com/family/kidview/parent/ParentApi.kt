@@ -8,6 +8,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import coil3.network.NetworkHeaders
+import coil3.network.httpHeaders
+import coil3.request.ImageRequest
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -27,9 +30,12 @@ import java.util.concurrent.TimeUnit
 class ApiException(message: String, val code: Int = 0) : Exception(message)
 
 /** Talks to the KidView server with a signed-in parent's token. Uses the same API as the PC dashboard. */
-class ParentApi(val base: String, val token: String?) {
+class ParentApi(server: String, val token: String?, context: Context? = null) {
+    val connection = com.family.kidview.connection.HomeConnection(server, token,
+        context?.getSharedPreferences("parent", Context.MODE_PRIVATE), http)
+    val base get() = connection.base
     companion object {
-        val http: OkHttpClient = OkHttpClient.Builder()
+        val http: OkHttpClient = OkHttpClient.Builder().followRedirects(false)
             .connectTimeout(8, TimeUnit.SECONDS)
             .readTimeout(60, TimeUnit.SECONDS)
             .build()
@@ -38,14 +44,15 @@ class ParentApi(val base: String, val token: String?) {
         fun normalize(input: String): String {
             var s = input.trim().trimEnd('/')
             if (!s.startsWith("http://") && !s.startsWith("https://")) s = "http://$s"
-            if (!s.substringAfter("://").contains(':')) s = "$s:8765"
+            if (s.startsWith("http://") && !s.substringAfter("://").contains(':')) s = "$s:8765"
             return s
         }
     }
 
     private suspend fun send(request: Request): String = withContext(Dispatchers.IO) {
         try {
-            http.newCall(request).execute().use { res ->
+            val routed = connection.prepare(request)
+            connection.client.newCall(routed).execute().use { res ->
                 val body = res.body?.string().orEmpty()
                 if (!res.isSuccessful) {
                     val detail = runCatching { JSONObject(body).optString("detail") }.getOrNull()
@@ -53,6 +60,8 @@ class ParentApi(val base: String, val token: String?) {
                 }
                 body
             }
+        } catch (e: com.family.kidview.connection.HomeConnection.PairingUnknown) {
+            throw ApiException("Please sign in again using the dashboard QR code.", 401)
         } catch (e: IOException) {
             throw ApiException("Can't reach the KidView server. Are you on home Wi-Fi (or Tailscale), and is the server running?")
         } catch (e: IllegalArgumentException) {
@@ -70,7 +79,8 @@ class ParentApi(val base: String, val token: String?) {
     suspend fun post(path: String, body: JSONObject = JSONObject()) =
         JSONObject(send(request(path).header("X-KidView-Admin", "1").post(body.toString().toRequestBody(JSON)).build()))
 
-    fun thumbnail(id: String) = "$base/thumb/$id?t=$token"
+    fun thumbnail(ctx: Context, id: String) = ImageRequest.Builder(ctx).data("$base/thumb/$id")
+        .httpHeaders(NetworkHeaders.Builder().set("Authorization", "Bearer $token").build()).build()
 }
 
 class Session(context: Context) {
@@ -118,7 +128,7 @@ data class ActivityFilter(
 class ParentViewModel(app: Application) : AndroidViewModel(app) {
     private val session = Session(app)
 
-    var api by mutableStateOf(session.token?.let { t -> session.server?.let { ParentApi(it, t) } })
+    var api by mutableStateOf(session.token?.let { t -> session.server?.let { ParentApi(it, t, app) } })
         private set
     val name get() = session.name.orEmpty()
     val device get() = session.device.orEmpty()
@@ -168,7 +178,7 @@ class ParentViewModel(app: Application) : AndroidViewModel(app) {
             val r = ParentApi(base, null).post("/parent/api/login", jsonOf("name" to name.trim(), "pin" to pin, "device" to device))
             session.server = base; session.token = r.getString("token")
             session.name = r.getJSONObject("parent").str("name"); session.device = device
-            api = ParentApi(base, session.token)
+            api = ParentApi(base, session.token, getApplication<Application>())
             refresh()
             null
         } catch (e: ApiException) {
@@ -343,6 +353,14 @@ class ParentViewModel(app: Application) : AndroidViewModel(app) {
         it.post("/admin/api/rules", jsonOf(key to value))
     }
 
+    fun requireLocalLogin(required: Boolean) = act("Sign-in setting saved") {
+        it.post("/admin/api/security", jsonOf("local_login" to required))
+    }
+
+    fun revokeSession(id: String) = act("Signed out") {
+        it.post("/admin/api/sessions/revoke", jsonOf("id" to id))
+    }
+
     fun setTopic(name: String, block: Boolean) = act(if (block) "$name is blocked" else "$name is allowed") {
         it.post("/admin/api/topic", jsonOf("name" to name, "block" to block))
     }
@@ -404,7 +422,8 @@ class ParentViewModel(app: Application) : AndroidViewModel(app) {
     /** kidview://pair?server=...&code=... for setting up a kid's device from this phone's screen. */
     /** Same as the dashboard's kid QR code: the server's /add page, which installs and connects KidView. */
     fun kidPairLink(addr: String): String =
-        "http://$addr/add?code=" + android.net.Uri.encode(state?.str("family_code").orEmpty())
+        (if (addr.startsWith("https://")) addr else "http://$addr") + "/add?code=" + android.net.Uri.encode(state?.str("family_code").orEmpty()) +
+            state?.str("lan_ip")?.takeIf { it.isNotBlank() }?.let { "#$it" }.orEmpty()
 
     fun syncLibrary() = act("Checking for new videos") { it.post("/admin/api/library/sync") }
     fun removeDevice(id: String) = act("Device removed") { it.post("/admin/api/devices/remove", jsonOf("id" to id)) }

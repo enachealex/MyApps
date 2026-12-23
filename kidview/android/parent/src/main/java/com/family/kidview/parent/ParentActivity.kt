@@ -50,7 +50,7 @@ fun parseParentLink(text: String?): String? {
     val server = when {
         // The dashboard's QR code: its own address, e.g. http://192.168.1.20:8765/admin
         (uri.scheme == "http" || uri.scheme == "https") && uri.path.orEmpty().startsWith("/admin") ->
-            if (uri.scheme == "https") "https://${uri.authority}" else uri.authority
+            if (uri.scheme == "https") "https://${uri.authority}" + (uri.fragment?.let { "#$it" } ?: "") else uri.authority
         // Older codes: kidview://parent?server=...
         uri.scheme == "kidview" && uri.host == "parent" -> uri.getQueryParameter("server")
         else -> null
@@ -96,9 +96,11 @@ class ParentActivity : ComponentActivity() {
 
 @Composable
 fun ParentApp(vm: ParentViewModel = viewModel()) {
+    var checked by remember { mutableStateOf(false) }
     if (vm.api == null) SignIn(vm) else Main(vm)
-    // Silent check; it only shows something when there's a new version (or after "Check for updates").
-    UpdatePrompt(vm.updateCheck) { vm.appUpToDate() }
+    if (!checked) com.family.kidview.updates.StartupScreen(false, parent = true)
+    UpdatePrompt(vm.updateCheck, onReady = { checked = true },
+        onError = { vm.snack = "Couldn't verify app updates. Try again later." }) { vm.appUpToDate() }
 }
 
 /** Server address from a kid's setup code (kidview://pair?server=...), if that's what was scanned. */
@@ -330,8 +332,13 @@ fun SettingsScreen(vm: ParentViewModel, snackHost: SnackbarHostState) {
         Box(Modifier.padding(padding)) { TabPage {
             item {
                 Section("Kids' app") {
-                    SwitchRow("Allow searching", "Off = kids only see your Picks", r.optBoolean("search_enabled", true)) {
+                    SwitchRow("Allow searching", "Turn off to show only Picks on Home", r.optBoolean("search_enabled", true)) {
                         vm.setRule("search_enabled", it)
+                    }
+                    if (r.has("autoplay")) {
+                        SwitchRow("Autoplay", "Play the next video in the list after a five-second countdown", r.optBoolean("autoplay")) {
+                            vm.setRule("autoplay", it)
+                        }
                     }
                     SwitchRow("Hide Shorts", "Short vertical videos", r.optBoolean("block_shorts", true)) { vm.setRule("block_shorts", it) }
                     SwitchRow("Check descriptions and tags", "Stricter: also looks for blocked words there",
@@ -375,7 +382,7 @@ fun SettingsScreen(vm: ParentViewModel, snackHost: SnackbarHostState) {
                 }
             }
             item {
-                Section("Set up a kid's device", "Scan this with the child's phone or tablet camera: it downloads KidView and connects it. Already have KidView? Tap Scan code in the app.") {
+                Section("Set up a kid's device", "Scan this with the child's phone or tablet camera: it downloads KidView and connects it. Already have KidView? Tap Scan code in the app. Each code works once and expires after 10 minutes.") {
                     val addresses = st.optJSONArray("addresses")?.objects().orEmpty()
                     var pick by remember { mutableStateOf(0) }
                     addresses.getOrNull(pick)?.let { a ->
@@ -406,6 +413,24 @@ fun SettingsScreen(vm: ParentViewModel, snackHost: SnackbarHostState) {
                         ItemRow(d.str("name"), "Last used " + agoText(d.optDouble("last_seen")),
                             onEdit = { renamingDevice = d.str("id") to d.str("name") }) {
                             confirmDevice = d.str("id") to d.str("name")
+                        }
+                    }
+                }
+            }
+            item {
+                if (st.has("sessions")) Section("Security", if (st.optBoolean("secure")) "Connected over HTTPS."
+                    else "HTTP is unencrypted. Enable HTTPS on the server before using an untrusted network.") {
+                    SwitchRow("Require sign-in on the server computer", "Use a parent account to open the dashboard.", st.optBoolean("local_login")) {
+                        vm.requireLocalLogin(it)
+                    }
+                    st.optJSONArray("sessions")?.objects()?.forEach { session ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text(session.str("name") + " · " + session.str("device"), fontWeight = FontWeight.SemiBold)
+                                Text("Last active " + agoText(session.optDouble("last_seen")), color = Muted, fontSize = 13.sp)
+                            }
+                            if (session.optBoolean("current")) Text("This device", color = Muted)
+                            else TextButton(onClick = { vm.revokeSession(session.str("id")) }) { Text("Sign out") }
                         }
                     }
                 }

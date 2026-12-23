@@ -89,10 +89,9 @@ def _channel_latest(channel_id: str, count: int) -> list[dict]:
 
 
 def _allowed(meta: dict, rules: dict, hand_picked: bool) -> bool:
-    if hand_picked:
-        # You added it yourself, so only an explicit block removes it.
-        blocked_ids = {v["id"] for v in rules["blocked_videos"]} | {c["id"] for c in rules["blocked_channels"]}
-        return meta.get("id") not in blocked_ids and meta.get("channel_id") not in blocked_ids
+    if hand_picked and not rules.get("reviewed_only"):
+        # A parent's explicit offline choice follows the same exceptions as a Pick.
+        rules = {**rules, "approved_videos": [{"id": meta["id"]}]}
     return filters.check_video(meta, rules) is None
 
 
@@ -102,6 +101,10 @@ def _wanted(rules: dict) -> dict[str, dict]:
         meta = _meta.get(v["id"]) or {**v, "channel_id": v.get("channel_id", "")}
         if _allowed(meta, rules, hand_picked=True):
             want[v["id"]] = {"title": v.get("title", ""), "channel": v.get("channel", ""), "source": "Added by you"}
+    for v in store.reviewed_downloads():
+        if _allowed(_meta.get(v["id"]) or v, rules, hand_picked=True):
+            want.setdefault(v["id"], {"title": v.get("title", ""), "channel": v.get("channel", ""),
+                                      "source": "Approved for a child"})
     for ch in rules["library_channels"]:
         count = max(1, min(int(ch.get("count") or 5), 30))
         try:
@@ -127,14 +130,14 @@ def _wanted(rules: dict) -> dict[str, dict]:
 
 def _download(vid: str, rules: dict) -> None:
     item = _items[vid]
-    hand_picked = item.get("source") == "Added by you"
+    hand_picked = item.get("source") in ("Added by you", "Approved for a child")
     info = youtube.video(vid, rules["max_quality"])      # full details for a final check
     meta = {k: info[k] for k in ("id", "title", "channel", "channel_id", "duration", "live", "short",
                                  "description", "tags", "age_limit")}
     with _lock:
         _meta[vid] = meta
         if len(_meta) > 3000:
-            for old in list(_meta)[:500]:
+            for old in [key for key in _meta if key not in _items][:500]:
                 del _meta[old]
         item.update(title=info["title"], channel=info["channel"], duration=info["duration"])
     if not _allowed(meta, rules, hand_picked):
@@ -178,7 +181,7 @@ def run_once() -> None:
             item = _items.setdefault(vid, {"state": "waiting", "added": time.time()})
             item.update(id=vid, title=item.get("title") or w["title"], channel=item.get("channel") or w["channel"],
                         source=w["source"])
-            if item["state"] == "ready" and not path(vid).exists():
+            if item["state"] == "ready" and (not path(vid).exists() or vid not in _meta):
                 item["state"] = "waiting"
             if item["state"] in ("failed", "skipped"):
                 item["state"] = "waiting"
@@ -219,6 +222,13 @@ def _worker() -> None:
 
 def start() -> None:
     threading.Thread(target=_worker, name="library", daemon=True).start()
+
+
+def ready_metadata(vid: str) -> dict | None:
+    with _lock:
+        if _items.get(vid, {}).get("state") != "ready" or not path(vid).is_file():
+            return None
+        return _meta.get(vid)
 
 
 def ready_items() -> list[dict]:

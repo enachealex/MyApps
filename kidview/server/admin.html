@@ -220,15 +220,17 @@ body { padding-left: env(safe-area-inset-left); padding-right: env(safe-area-ins
         <div class="row between"><div><div class="big-status" id="watchBig"></div><div class="muted" id="watchWhy"></div></div>
           <label class="switch"><input type="checkbox" id="watchMain"><span></span></label></div>
         <div id="resumeRow" style="margin-top:10px" hidden><button class="btn small" id="resumeBtn">Go back to the schedule</button></div>
-        <div class="setting" style="margin-top:10px"><div><b>Allow searching</b><small>Off = kids only see your Picks</small></div>
+        <div class="setting" style="margin-top:10px"><div><b>Allow searching</b><small>Turn off to show only Picks on Home</small></div>
           <label class="switch"><input type="checkbox" data-rule="search_enabled"><span></span></label></div>
+        <div class="setting"><div><b>Autoplay</b><small>Play the next video in the list after a five-second countdown</small></div>
+          <label class="switch"><input type="checkbox" data-rule="autoplay"><span></span></label></div>
         <div class="setting"><div><b>Approved channels only</b><small id="modeHelp"></small></div>
           <label class="switch" title="On: only channels you've allowed, plus your Picks. Off: anything not blocked."><input type="checkbox" id="modeSwitch"><span></span></label></div>
       </div>
 
       <div class="card">
         <h2>Set up a kid's device</h2>
-        <p class="sub">Scan this with the child's phone or tablet camera: it downloads KidView and connects it to your home. Already have KidView on it? Tap <b>Scan code</b> in the app, or type the server address and family code.</p>
+        <p class="sub">Scan this with the child's phone or tablet camera: it downloads KidView and connects it to your home. Already have KidView on it? Tap <b>Scan code</b> in the app, or type the server address and family code. Each code works once and expires after 10 minutes.</p>
         <div class="pair-row">
           <img class="qr" id="kidQr" alt="QR code for setting up a kid's device">
           <div class="grow">
@@ -281,6 +283,10 @@ body { padding-left: env(safe-area-inset-left); padding-right: env(safe-area-ins
         <form class="row" id="parentForm"><input type="text" id="pName" placeholder="Name" maxlength="30" style="flex:1 1 120px">
           <input type="password" id="pPin" placeholder="PIN (4-8 digits)" inputmode="numeric" maxlength="8" style="width:150px"><button class="btn primary" id="pAdd" disabled>Add</button></form>
         <div class="list" id="parents"></div>
+        <h2>Security</h2>
+        <p class="sub" id="transport"></p>
+        <label class="row"><input type="checkbox" id="localLogin"> Require parent sign-in on this computer</label>
+        <div class="list" id="sessions"></div>
       </div>
 
       <div class="card wide">
@@ -368,7 +374,7 @@ body { padding-left: env(safe-area-inset-left); padding-right: env(safe-area-ins
 
       <div class="card">
         <h2>Picks</h2>
-        <p class="sub">Videos you hand-pick. They show on the kids' home screen and are always allowed.</p>
+        <p class="sub">Videos you hand-pick for Home. Video and channel blocks, age restrictions and each child's extra limits still apply.</p>
         <form class="row" id="pickForm"><input type="text" id="pickIn" placeholder="Paste a YouTube video link"><button class="btn primary">Add</button></form>
         <div class="list" id="picks"></div>
       </div>
@@ -485,8 +491,44 @@ let range = 'week';
 
 // Signed in from another device? The token is kept in this browser only.
 let TOKEN = null;
-try { TOKEN = localStorage.getItem('kidview_token'); } catch (e) {}
-function thumb(id) { return '/thumb/' + encodeURIComponent(id) + (TOKEN ? '?t=' + encodeURIComponent(TOKEN) : ''); }
+try { localStorage.removeItem('kidview_token'); TOKEN = sessionStorage.getItem('kidview_token'); } catch (e) {}
+function thumb(id) { return '/thumb/' + encodeURIComponent(id); }
+// Use authorization headers for protected images too, keeping tokens out of URLs and logs.
+async function loadImage(img, path) {
+  img.dataset.request = path;
+  try {
+    const headers = TOKEN ? { Authorization: 'Bearer ' + TOKEN } : {};
+    const res = await fetch(path, { headers, mode: 'same-origin' });
+    if (!res.ok) throw new Error();
+    const blob = await res.blob();
+    if (!img.isConnected || img.dataset.request !== path) return;
+    const url = URL.createObjectURL(blob);
+    img.onload = img.onerror = () => URL.revokeObjectURL(url);
+    img.src = url;
+  } catch {
+    if (img.dataset.request === path) img.removeAttribute('src');
+  }
+}
+const lazyThumbs = new IntersectionObserver(entries => {
+  for (const entry of entries) {
+    if (!entry.isIntersecting) continue;
+    const img = entry.target;
+    lazyThumbs.unobserve(img);
+    loadImage(img, thumb(img.dataset.thumb));
+  }
+}, { rootMargin: '200px' });
+new MutationObserver(changes => {
+  for (const change of changes) {
+    for (const node of change.addedNodes) {
+      if (node.nodeType !== 1) continue;
+      if (node.matches('img[data-thumb]')) lazyThumbs.observe(node);
+      node.querySelectorAll('img[data-thumb]').forEach(img => lazyThumbs.observe(img));
+    }
+    for (const node of change.removedNodes) {
+      if (node.nodeType === 1) node.querySelectorAll('img[data-thumb]').forEach(img => lazyThumbs.unobserve(img));
+    }
+  }
+}).observe(document.body, { childList: true, subtree: true });
 async function api(path, body) {
   const headers = { 'X-KidView-Admin': '1' };
   if (TOKEN) headers['Authorization'] = 'Bearer ' + TOKEN;
@@ -523,7 +565,6 @@ document.addEventListener('click', e => {
   }
 });
 let pairAddr = '';
-function authed(url) { return TOKEN ? url + (url.includes('?') ? '&' : '?') + 't=' + encodeURIComponent(TOKEN) : url; }
 let qrKey = '';
 function renderQr() {
   // Only reload the images when something on them changed.
@@ -531,8 +572,8 @@ function renderQr() {
   if (key === qrKey) return;
   qrKey = key;
   const a = encodeURIComponent(pairAddr);
-  $('#kidQr').src = authed(`/admin/api/pair-qr?kind=kid&addr=${a}`);
-  $('#parentQr').src = authed(`/admin/api/pair-qr?kind=parent&addr=${a}`);
+  loadImage($('#kidQr'), `/admin/api/pair-qr?kind=kid&addr=${a}`);
+  loadImage($('#parentQr'), `/admin/api/pair-qr?kind=parent&addr=${a}`);
 }
 document.addEventListener('change', e => { if (e.target.name === 'pairAddr') { pairAddr = e.target.value; renderQr(); } });
 async function showSignIn() {
@@ -565,14 +606,14 @@ $('#signInForm').onsubmit = async e => {
   const data = await res.json().catch(() => ({}));
   if (!res.ok) { $('#siError').textContent = data.detail || 'That didn\'t work'; return; }
   TOKEN = data.token;
-  try { localStorage.setItem('kidview_token', TOKEN); } catch (err) {}
+  try { sessionStorage.setItem('kidview_token', TOKEN); } catch (err) {}
   $('#signIn').hidden = true; $('#siPin').value = ''; $('#siCode').value = '';
   load();
 };
 $('#signOut').onclick = async () => {
   try { await api('/parent/api/logout', {}); } catch (e) {}
   TOKEN = null;
-  try { localStorage.removeItem('kidview_token'); } catch (e) {}
+  try { sessionStorage.removeItem('kidview_token'); } catch (e) {}
   location.reload();
 };
 // ---- Updates: checked quietly by the server; this only shows something when there's a new version.
@@ -635,15 +676,16 @@ const ytLink = id => `https://www.youtube.com/watch?v=${id}`;
 async function act(kind, d) {
   const map = {
     blockVideo: ['blocked_videos', { id: d.id, title: d.title, channel: d.channel }, 'Video blocked'],
-    pick: ['approved_videos', { id: d.id, title: d.title, channel: d.channel, duration: d.duration }, 'Added to Picks'],
+    review: ['reviewed_videos', { id: d.id }, 'Approved'],
+    pick: ['approved_videos', { id: d.id, title: d.title, channel: d.channel, channel_id: d.channel_id, duration: d.duration }, 'Added to Picks'],
     blockChannel: ['blocked_channels', { id: d.channel_id, name: d.channel }, `Blocked ${d.channel}`],
     allowChannel: ['allowed_channels', { id: d.channel_id, name: d.channel }, `Allowed ${d.channel}`],
     blockWord: ['blocked_words', { word: d.word }, `Blocked "${d.word}"`],
     saveOffline: ['library_videos', { id: d.id, title: d.title, channel: d.channel, channel_id: d.channel_id, duration: d.duration }, 'Added to the offline library'],
   }[kind];
   // On the Kids tab, blocks can apply to just that child.
-  const perKid = currentTab === 'kids' && kidSel && blockScope === 'device'
-    && ['blocked_videos', 'blocked_channels', 'allowed_channels', 'blocked_words'].includes(map[0]);
+  const perKid = currentTab === 'kids' && kidSel && (kind === 'review' || (blockScope === 'device'
+    && ['blocked_videos', 'blocked_channels', 'allowed_channels', 'blocked_words'].includes(map[0])));
   const res = await api('/admin/api/list/add', { key: map[0], item: map[1], ...(perKid ? { device: kidSel } : {}) });
   if (perKid) toast(`${map[2]} for ${kidName()}`); else { S.rules = res; toast(map[2]); renderAll(); }
   if (currentTab === 'kids') { kidRec = null; loadKid(); }
@@ -675,7 +717,7 @@ function renderLibrary() {
   const label = { ready: ['ok', 'Ready'], downloading: ['warn', 'Downloading…'], waiting: ['warn', 'Waiting'], failed: ['bad', 'Failed'], skipped: ['bad', 'Skipped'] };
   $('#libItems').innerHTML = lib.items.length ? lib.items.map(i => {
     const [cls, txt] = label[i.state] || ['warn', i.state];
-    return `<div class="item"><img class="thumb" src="${thumb(i.id)}" loading="lazy" alt="">
+    return `<div class="item"><img class="thumb" data-thumb="${esc(i.id)}" alt="">
       <div class="grow"><div class="t"><a href="${ytLink(i.id)}" target="_blank" rel="noopener">${esc(i.title || i.id)}</a></div>
       <small>${esc(i.channel)} · from ${esc(i.source)}${i.size ? ' · ' + size(i.size) : ''}${i.error ? ' · ' + esc(i.error) : ''}</small></div>
       <span class="badge ${cls}">${txt}</span></div>`;
@@ -820,7 +862,26 @@ $('#schedList').addEventListener('change', async e => {
   renderAll(); toast(e.target.checked ? `${s.name} is on` : `${s.name} is switched off`);
 });
 
+$('#localLogin').onchange = async e => {
+  try {
+    await api('/admin/api/security', {local_login: e.target.checked});
+    await load();
+  } catch (err) { toast(err.message); }
+};
+$('#sessions').onclick = async e => {
+  const id = e.target.dataset.revoke;
+  if (!id) return;
+  try { await api('/admin/api/sessions/revoke', {id}); await load(); }
+  catch (err) { toast(err.message); }
+};
 function renderParents() {
+  $('#localLogin').disabled = !S.parents.length;
+  $('#localLogin').checked = S.local_login;
+  $('#transport').textContent = S.secure ? 'Connected over HTTPS.' :
+    'HTTP is unencrypted. Use only on a trusted network and enable HTTPS on the server.';
+  $('#sessions').innerHTML = S.sessions.map(s => '<div class="item"><div class="grow"><b>' +
+    esc(s.name) + '</b> · ' + esc(s.device) + '<br><small>Last active ' + ago(s.last_seen) + '</small></div>' +
+    (s.current ? 'This session' : '<button class="btn small" data-revoke="' + esc(s.id) + '">Sign out</button>') + '</div>').join('');
   $('#parents').innerHTML = S.parents.length ? S.parents.map(p => `
     <div class="item"><div class="grow"><div class="t"><b>${esc(p.name)}</b></div><small>Added ${ago(p.created)}</small></div>
       <button class="btn small danger" data-remove-parent="${esc(p.id)}" data-name="${esc(p.name)}">Remove</button></div>`).join('')
@@ -836,7 +897,7 @@ $('#parentForm').onsubmit = async e => {
   try {
     S.parents = (await api('/admin/api/parents/add', { name: $('#pName').value.trim(), pin: $('#pPin').value })).parents;
     toast('Added ' + $('#pName').value.trim()); $('#pName').value = $('#pPin').value = ''; $('#pAdd').disabled = true;
-    renderParents(); loadActivity();
+    await load(); loadActivity();
   } catch (err) { toast(err.message); }
 };
 
@@ -907,7 +968,7 @@ function listItems(items, key, kind) {
     const isVid = kind === 'video';
     const title = isVid ? i.title : i.name;
     const sub = isVid ? i.channel : '';
-    return `<div class="item">${isVid ? `<img class="thumb" src="${thumb(i.id)}" loading="lazy" alt="">` : ''}
+    return `<div class="item">${isVid ? `<img class="thumb" data-thumb="${esc(i.id)}" alt="">` : ''}
       <div class="grow"><div class="t">${isVid ? `<a href="${ytLink(i.id)}" target="_blank" rel="noopener">${esc(title)}</a>` : `<a href="https://www.youtube.com/channel/${esc(i.id)}" target="_blank" rel="noopener">${esc(title || i.id)}</a>`}</div>
       ${sub ? `<small>${esc(sub)}</small>` : ''}</div>
       <button class="btn small" data-unlist="${key}" data-id="${esc(i.id)}">Remove</button></div>`;
@@ -948,7 +1009,7 @@ function activityRows(rows) {
       what = `<span class="badge bad">Blocked</span> Searched <b>"${esc(e.query)}"</b> <small class="muted">· ${esc(e.reason)}</small>`;
     } else {
       const blocked = e.kind === 'blocked_watch';
-      what = `<div class="row" style="flex-wrap:nowrap"><img class="thumb" src="${thumb(e.video_id)}" loading="lazy" alt="">
+      what = `<div class="row" style="flex-wrap:nowrap"><img class="thumb" data-thumb="${esc(e.video_id)}" alt="">
         <div style="min-width:0">${blocked ? '<span class="badge bad">Stopped</span> ' : ''}${e.kind === 'watch_saved' ? '<span class="badge ok">Offline video</span> ' : ''}<a href="${ytLink(e.video_id)}" target="_blank" rel="noopener">${esc(e.title)}</a>
         <br><small class="muted">${esc(e.channel)}${blocked ? ' · ' + esc(e.reason) : ''}</small></div></div>`;
       acts = blocked
@@ -1029,7 +1090,7 @@ function renderCheck(data) {
     const d = encodeURIComponent(JSON.stringify(v));
     const allowed = r.allowed_channels.some(c => c.id === v.channel_id);
     return `<div class="vid ${v.reason ? 'hidden-vid' : ''}">
-      <a href="${ytLink(v.id)}" target="_blank" rel="noopener"><img src="${thumb(v.id)}" loading="lazy" alt=""></a>
+      <a href="${ytLink(v.id)}" target="_blank" rel="noopener"><img data-thumb="${esc(v.id)}" alt=""></a>
       <div class="body">
         <div>${v.reason ? `<span class="badge bad">Hidden · ${esc(v.reason)}</span>` : '<span class="badge ok">Shown</span>'}</div>
         <div class="title" title="${esc(v.title)}">${esc(v.title)}</div>
@@ -1146,7 +1207,7 @@ function linkForm(formId, inputId, lookup, key) {
     btn.disabled = true;
     try {
       const found = await api(`/admin/api/lookup/${lookup}`, { text });
-      const item = lookup === 'channel' ? found : { id: found.id, title: found.title, channel: found.channel, duration: found.duration };
+      const item = lookup === 'channel' ? found : { id: found.id, title: found.title, channel: found.channel, channel_id: found.channel_id, duration: found.duration };
       S.rules = await api('/admin/api/list/add', { key, item });
       $(inputId).value = ''; toast('Added ' + (found.name || found.title)); renderAll();
     } catch (err) { toast(err.message); } finally { btn.disabled = false; }
@@ -1212,16 +1273,20 @@ function renderKidActivity() {
 }
 function recCard(v) {
   const d = encodeURIComponent(JSON.stringify(v));
-  return `<div class="vid"><a href="${ytLink(v.id)}" target="_blank" rel="noopener"><img src="${thumb(v.id)}" loading="lazy" alt=""></a>
+  return `<div class="vid"><a href="${ytLink(v.id)}" target="_blank" rel="noopener"><img data-thumb="${esc(v.id)}" alt=""></a>
     <div class="body"><div class="title" title="${esc(v.title)}">${esc(v.title)}</div>
     <small class="muted">${esc(v.channel)} ${v.duration ? '· ' + dur(v.duration) : ''}</small>
     <div class="acts"><button class="btn small danger" data-act="blockVideo" data-d="${d}">Block video</button>
     <button class="btn small danger" data-act="blockChannel" data-d="${d}">Block channel</button>
-    <button class="btn small" data-act="pick" data-d="${d}">Add to Picks</button></div></div></div>`;
+    ${kidRec.reviewed_only ? '' : '<button class="btn small" data-act="review" data-d="'+d+'">Approve for '+esc(kidName())+'</button>'}
+    <button class="btn small" data-act="pick" data-d="${d}">Add to Picks</button></div>
+    <small>${esc(v.reason)}</small></div></div>`;
 }
 function renderKidRec() {
   const n = esc(kidName());
-  const note = kidRec.personal
+  const note = kidRec.reviewed_only
+    ? 'Only personally approved videos can play. Manage them in Restrictions.'
+    : kidRec.personal
     ? `Based on what ${n} watches most: ${esc((kidRec.based_on || []).join(', '))}.`
     : `${n} hasn't watched much yet, so they get a starter mix of funny and educational videos.`;
   $('#kidBody').innerHTML = `<div class="card"><div class="row between"><div><h2>Recommended</h2>
@@ -1230,6 +1295,7 @@ function renderKidRec() {
       <div class="results">${sec.videos.map(recCard).join('') || '<div class="empty">Nothing here</div>'}</div>`).join('');
 }
 const FAMILY_LABEL = {
+  autoplay: v => v ? 'On' : 'Off',
   search_enabled: v => v ? 'On' : 'Off',
   mode: v => v === 'allowlist' ? 'Approved' : 'Filtered',
   max_minutes: v => v ? `${v} min` : 'No limit',
@@ -1245,7 +1311,7 @@ function kidList(key, title, kind, sub) {
   const items = kidData.limits[key];
   return `<div class="card"><h2>${title}</h2><p class="sub">${sub}</p>
     <form class="row" data-kid-link="${key}" data-kind="${kind}"><input type="text" placeholder="${kind === 'channel' ? 'Channel link or @handle' : 'Paste a YouTube video link'}"><button class="btn primary">Add</button></form>
-    <div class="list">${items.length ? items.map(i => `<div class="item">${kind === 'video' ? `<img class="thumb" src="${thumb(i.id)}" loading="lazy" alt="">` : ''}
+    <div class="list">${items.length ? items.map(i => `<div class="item">${kind === 'video' ? `<img class="thumb" data-thumb="${esc(i.id)}" alt="">` : ''}
       <div class="grow"><div class="t">${esc(i.title || i.name || i.id)}</div>${i.channel ? `<small>${esc(i.channel)}</small>` : ''}</div>
       <button class="btn small" data-kid-unlist="${key}" data-id="${esc(i.id)}">Remove</button></div>`).join('') : '<div class="empty">None</div>'}</div></div>`;
 }
@@ -1255,11 +1321,19 @@ function renderKidLimits() {
     <div class="card"><h2>Limits for ${n}</h2><p class="sub">These add to your family rules. "Family setting" follows the Rules tab.</p>
       <div class="setting"><div><b>Watching on this device</b><small>Off = ${n} can't watch anything, even offline videos</small></div>
         <label class="switch"><input type="checkbox" data-kid-watching ${L.watching ? 'checked' : ''}><span></span></label></div>
-      <div class="setting"><div><b>Searching</b></div>${limitSelect('search_enabled', [[true, 'On'], [false, 'Off']])}</div>
-      <div class="setting"><div><b>What can they find?</b></div>${limitSelect('mode', [['blocklist', 'Filtered'], ['allowlist', 'Approved']])}</div>
+      <div class="setting"><div><b>Only videos I approve</b><small>Use only the list for this child. Search and family Picks are hidden.</small></div>
+        <label class="switch"><input type="checkbox" data-reviewed ${L.reviewed_only ? 'checked' : ''}><span></span></label></div>
+      <div class="setting"><div><b>Allow offline after sync</b></div><select data-kid-limit="offline_hours">
+        ${[[0,'Online only'],[1,'1 hour'],[6,'6 hours'],[24,'1 day'],[72,'3 days'],[168,'7 days']].map(([h,label]) =>
+          '<option value="'+h+'" '+(L.offline_hours===h?'selected':'')+'>'+label+'</option>').join('')}</select></div>
+      <p class="sub">Last policy sync · ${kidData.last_sync ? ago(kidData.last_sync) : 'Never'} · ${kidData.policy_current ? 'Up to date' : 'Waiting for device'}. Changes apply when the device reconnects. Offline viewing stops at expiry.</p>
+      <div class="setting" ${L.reviewed_only?'hidden':''}><div><b>Searching</b></div>${limitSelect('search_enabled', [[true, 'On'], [false, 'Off']])}</div>
+      <div class="setting"><div><b>Autoplay</b></div>${limitSelect('autoplay', [[true, 'On'], [false, 'Off']])}</div>
+      <div class="setting" ${L.reviewed_only?'hidden':''}><div><b>What can they find?</b></div>${limitSelect('mode', [['blocklist', 'Filtered'], ['allowlist', 'Approved']])}</div>
       <div class="setting"><div><b>Longest video</b></div>${limitSelect('max_minutes', [[0, 'No limit'], [10, '10 min'], [15, '15 min'], [20, '20 min'], [30, '30 min'], [45, '45 min'], [60, '1 hour']])}</div>
       <div class="setting"><div><b>Shorts</b></div>${limitSelect('block_shorts', [[true, 'Hidden'], [false, 'Allowed']])}</div>
     </div>
+    ${kidList('reviewed_videos', 'Approved for '+n, 'video', 'Add videos you have reviewed. When personal approvals are on, these also download over Wi-Fi. An empty list allows nothing. Blocks still apply.')}
     <div class="card"><h2>Schedules for ${n}</h2><p class="sub">Every-device schedules, plus any just for ${n}.</p>
       <div class="list">${kidData.schedules.length ? kidData.schedules.map(s => `<div class="item"><div class="grow">
         <div class="t"><b>${esc(s.name)}</b> <span class="badge ${s.kind === 'off' ? 'bad' : 'ok'}">${s.kind === 'off' ? 'Watching off' : 'Watching allowed'}</span>
@@ -1276,9 +1350,13 @@ function renderKidLimits() {
 }
 $('#kidBody').addEventListener('change', async e => {
   try {
+    if (e.target.dataset.reviewed !== undefined) {
+      await api('/admin/api/devices/'+kidSel+'/limits', {reviewed_only: e.target.checked});
+      toast('Saved for ' + kidName()); kidRec = null; loadKid();
+    }
     if (e.target.dataset.kidLimit) {
       await api(`/admin/api/devices/${kidSel}/limits`, { [e.target.dataset.kidLimit]: JSON.parse(e.target.value) });
-      toast('Saved for ' + kidName()); loadKid();
+      toast('Saved for ' + kidName()); kidRec = null; loadKid();
     }
     if (e.target.dataset.kidWatching !== undefined) {
       await api(`/admin/api/devices/${kidSel}/limits`, { watching: e.target.checked });
@@ -1288,18 +1366,20 @@ $('#kidBody').addEventListener('change', async e => {
 });
 $('#kidBody').addEventListener('submit', async e => {
   e.preventDefault();
+  const device = kidSel, name = kidName();
+  if (!device || kidData?.device.id !== device) return;
   const f = e.target, input = $('input', f), text = input.value.trim(); if (!text) return;
   try {
     if (f.dataset.kidWord !== undefined) {
       for (const w of text.split(',').map(x => x.trim()).filter(Boolean))
-        await api('/admin/api/list/add', { key: 'blocked_words', item: { word: w }, device: kidSel });
+        await api('/admin/api/list/add', { key: 'blocked_words', item: { word: w }, device });
     } else {
       const kind = f.dataset.kind;
       const found = await api(`/admin/api/lookup/${kind}`, { text });
       const item = kind === 'channel' ? found : { id: found.id, title: found.title, channel: found.channel, channel_id: found.channel_id };
-      await api('/admin/api/list/add', { key: f.dataset.kidLink, item, device: kidSel });
+      await api('/admin/api/list/add', { key: f.dataset.kidLink, item, device });
     }
-    toast('Added for ' + kidName()); loadKid();
+    toast('Added for ' + name); kidRec = null; loadKid();
   } catch (err) { toast(err.message); }
 });
 

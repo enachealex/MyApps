@@ -4,6 +4,8 @@ from __future__ import annotations
 import re
 import threading
 import time
+from concurrent.futures import Future
+from urllib.parse import urlsplit
 
 import yt_dlp
 
@@ -25,10 +27,19 @@ _SEARCH_TTL = 10 * 60
 _lock = threading.Lock()
 _search_cache: dict[str, tuple[float, list[dict]]] = {}
 _video_cache: dict[str, tuple[float, dict]] = {}
+_resolving: dict[str, Future] = {}
+
+
+def _put(cache: dict, key: str, value, limit: int) -> None:
+    """Bound cached metadata on long-running home servers. Caller holds _lock."""
+    cache.pop(key, None)
+    if len(cache) >= limit:
+        del cache[next(iter(cache))]
+    cache[key] = (time.monotonic(), value)
 
 
 def is_video_id(value: str) -> bool:
-    return bool(VIDEO_ID.match(value or ""))
+    return isinstance(value, str) and bool(VIDEO_ID.fullmatch(value))
 
 
 def _flat_entry(e: dict) -> dict | None:
@@ -52,7 +63,7 @@ def _flat_entry(e: dict) -> dict | None:
 
 def search(query: str, count: int = 40) -> list[dict]:
     key = f"{count}:{query.strip().lower()}"
-    now = time.time()
+    now = time.monotonic()
     with _lock:
         hit = _search_cache.get(key)
         if hit and now - hit[0] < _SEARCH_TTL:
@@ -61,7 +72,7 @@ def search(query: str, count: int = 40) -> list[dict]:
         info = ydl.extract_info(f"ytsearch{count}:{query}", download=False)
     results = [r for r in (_flat_entry(e) for e in info.get("entries") or [] if e) if r]
     with _lock:
-        _search_cache[key] = (now, results)
+        _put(_search_cache, key, results, 128)
     return results
 
 
@@ -97,12 +108,34 @@ def video(video_id: str, max_height: int = 720, fresh: bool = False) -> dict:
     if not is_video_id(video_id):
         raise ValueError("bad video id")
     key = f"{video_id}:{max_height}"
-    now = time.time()
     with _lock:
         hit = _video_cache.get(key)
-        if hit and not fresh and now - hit[0] < _STREAM_TTL:
+        if hit and not fresh and time.monotonic() - hit[0] < _STREAM_TTL:
             return hit[1]
+        # Warming the next item, Play, and separate audio/video requests can overlap.
+        pending = _resolving.get(key)
+        if pending is None:
+            pending = _resolving[key] = Future()
+            owner = True
+        else:
+            owner = False
+    if not owner:
+        return pending.result()
+    try:
+        data = _extract_video(video_id, max_height)
+        with _lock:
+            _put(_video_cache, key, data, 256)
+        pending.set_result(data)
+        return data
+    except BaseException as exc:
+        pending.set_exception(exc)
+        raise
+    finally:
+        with _lock:
+            del _resolving[key]
 
+
+def _extract_video(video_id: str, max_height: int) -> dict:
     opts = {**_BASE_OPTS, "format": _format_selector(max_height)}
     with yt_dlp.YoutubeDL(opts) as ydl:
         info = ydl.extract_info(f"https://www.youtube.com/watch?v={video_id}", download=False)
@@ -133,8 +166,6 @@ def video(video_id: str, max_height: int = 720, fresh: bool = False) -> dict:
     # A Shorts video is vertical and at most 3 minutes long.
     if data["duration"] and data["duration"] <= 180 and (info.get("height") or 0) > (info.get("width") or 0):
         data["short"] = True
-    with _lock:
-        _video_cache[key] = (now, data)
     return data
 
 
@@ -157,8 +188,14 @@ def channel_from_url(text: str) -> dict:
         text = f"https://www.youtube.com/{text}"
     elif is_video_id(text):
         text = f"https://www.youtube.com/watch?v={text}"
-    elif not text.startswith("http"):
+    elif not text.lower().startswith(("http://", "https://")):
         text = f"https://www.youtube.com/@{text}"
+    parsed = urlsplit(text)
+    if parsed.hostname not in {"youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com", "youtu.be"} or (
+        parsed.username is not None or parsed.port is not None or "\\" in text
+    ):
+        raise ValueError("Enter a YouTube channel, handle or video link")
+    text = parsed._replace(scheme="https").geturl()
     opts = {**_BASE_OPTS, "extract_flat": True, "playlist_items": "0"}
     with yt_dlp.YoutubeDL(opts) as ydl:
         info = ydl.extract_info(text, download=False)

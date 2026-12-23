@@ -2,12 +2,15 @@
 from __future__ import annotations
 
 import hashlib
+import hmac
 import json
 import os
 import secrets
 import sqlite3
 import threading
 import time
+from copy import deepcopy
+from contextlib import closing, contextmanager
 from pathlib import Path
 
 DATA = Path(os.environ.get("KIDVIEW_DATA") or Path(__file__).with_name("data"))
@@ -54,11 +57,12 @@ DEFAULT_RULES = {
     "schedules": [],              # see schedule.py
     "override": None,             # the parent's Watching switch: {watching, until}
     "search_enabled": True,
+    "autoplay": False,
     "blocked_words": STARTER_WORDS,
     "blocked_channels": [],       # [{id, name}]
     "allowed_channels": [],       # [{id, name}]
     "blocked_videos": [],         # [{id, title}]
-    "approved_videos": [],        # [{id, title, channel}] — shown as "Picks" and always allowed
+    "approved_videos": [],        # Picks override content filters, but not explicit blocks or age limits.
     "library_videos": [],         # [{id, title, channel}] — downloaded for offline watching
     "library_channels": [],       # [{id, name, count}] — newest `count` videos auto-downloaded
     "max_minutes": 0,             # 0 = no limit
@@ -81,13 +85,20 @@ def _load() -> dict:
     else:
         data = {}
     data.setdefault("family_code", _new_code())
+    data.setdefault("code_until", 0)  # retire reusable codes on upgrade
+    data.setdefault("local_login", True)
     data.setdefault("devices", {})
     data.setdefault("parents", [])
     data.setdefault("parent_sessions", {})
+    # Keep existing active parent sign-ins through the address change. Preserve their
+    # original creation and activity times, and start the new absolute deadline on upgrade.
+    for session in data["parent_sessions"].values():
+        if not session.get("id"):
+            session.update(id=secrets.token_hex(16), migrated_at=time.time())
     for d in data["devices"].values():  # older versions had no id or per-device limits
         d.setdefault("id", secrets.token_hex(4))
         d.setdefault("limits", {})
-    rules = {**DEFAULT_RULES, **data.get("rules", {})}
+    rules = {**deepcopy(DEFAULT_RULES), **data.get("rules", {})}
     # Older versions had a plain on/off switch.
     if rules.pop("paused", False) and not rules.get("override"):
         rules["override"] = {"watching": False, "until": None}
@@ -171,24 +182,49 @@ def remove_from_list(key: str, item_id: str) -> dict:
 
 def family_code() -> str:
     with _lock:
+        if time.time() >= _settings.get("code_until", 0):
+            return new_family_code()
         return _settings["family_code"]
 
 
 def new_family_code() -> str:
     with _lock:
-        _settings["family_code"] = _new_code()
+        old = _settings["family_code"]
+        while old == _settings["family_code"]:
+            _settings["family_code"] = _new_code()
+        _settings["code_until"] = time.time() + 600
         _save()
         return _settings["family_code"]
 
 
-def pair(code: str, name: str) -> str | None:
+_pair_failures: dict[str, list[float]] = {}
+
+
+def valid_family_code(code: str, peer: str) -> bool:
+    """The QR landing page and the app share one attempt budget per client."""
     with _lock:
-        if not secrets.compare_digest(code.strip(), _settings["family_code"]):
+        now = time.monotonic()
+        recent = [t for t in _pair_failures.get(peer, []) if now - t < 300]
+        if len(recent) >= 5:
+            raise PermissionError("Too many wrong family codes. Try again in a few minutes.")
+        code = code.strip()
+        if time.time() < _settings.get("code_until", 0) and code.isascii() and secrets.compare_digest(code, _settings["family_code"]):
+            _pair_failures.pop(peer, None)
+            return True
+        if len(_pair_failures) >= 1024 and peer not in _pair_failures:
+            _pair_failures.pop(next(iter(_pair_failures)))
+        _pair_failures[peer] = recent + [now]
+        return False
+
+
+def pair(code: str, name: str, peer: str = "local") -> str | None:
+    with _lock:
+        if not valid_family_code(code, peer):
             return None
         token = secrets.token_urlsafe(24)
         _settings["devices"][token] = {"id": secrets.token_hex(4), "name": name.strip()[:40] or "Kid's device",
                                        "added": time.time(), "last_seen": time.time(), "limits": {}}
-        _save()
+        new_family_code()  # consume under the same lock as validation and pairing
         return token
 
 
@@ -201,7 +237,8 @@ def device(token: str | None) -> dict | None:
         if d and time.time() - d.get("last_seen", 0) > 60:
             d["last_seen"] = time.time()
             _save()
-        return json.loads(json.dumps(d)) if d else None
+        # Authentication is on the hot path for every media and thumbnail request.
+        return {"id": d["id"], "name": d["name"]} if d else None
 
 
 def devices() -> list[dict]:
@@ -213,6 +250,11 @@ def devices() -> list[dict]:
 
 def _by_id(device_id: str) -> dict | None:
     return next((d for d in _settings["devices"].values() if d["id"] == device_id), None)
+
+
+def paired(device_id: str) -> bool:
+    with _lock:
+        return _by_id(device_id) is not None
 
 
 def device_info(device_id: str) -> dict | None:
@@ -281,13 +323,16 @@ def is_saved(device_id: str, video_id: str) -> bool:
 
 # None means "use the family setting".
 LIMIT_SETTINGS = {
+    "reviewed_only": (bool,),
+    "offline_hours": (int,),
     "watching": (bool,),            # False = watching is off on this device
+    "autoplay": (bool, type(None)),
     "search_enabled": (bool, type(None)),
     "mode": (str, type(None)),
     "max_minutes": (int, type(None)),
     "block_shorts": (bool, type(None)),
 }
-LIMIT_LISTS = ("blocked_words", "blocked_channels", "blocked_videos", "allowed_channels")
+LIMIT_LISTS = ("reviewed_videos", "blocked_words", "blocked_channels", "blocked_videos", "allowed_channels")
 
 
 def device_limits(device_id: str) -> dict:
@@ -300,6 +345,8 @@ def device_limits(device_id: str) -> dict:
                 out[k] = lim.get(k)
         for k in LIMIT_LISTS:
             out[k] = list(lim.get(k) or [])
+        out["reviewed_only"] = lim.get("reviewed_only", False)
+        out["offline_hours"] = lim.get("offline_hours", 24)
         return out
 
 
@@ -312,6 +359,8 @@ def set_device_limits(device_id: str, changes: dict) -> dict:
         for k, v in changes.items():
             if k not in LIMIT_SETTINGS or not isinstance(v, LIMIT_SETTINGS[k]):
                 continue
+            if k == "offline_hours" and (type(v) is not int or v not in (0, 1, 6, 24, 72, 168)):
+                raise ValueError("Choose a supported offline time")
             if k == "mode" and v not in (None, "blocklist", "allowlist"):
                 continue
             if k == "max_minutes" and v is not None and not 0 <= v <= 600:
@@ -367,20 +416,45 @@ def family_rules() -> dict:
 
 def rules_for(device_id: str) -> dict:
     """The rules a kid's device actually follows: the family rules plus that device's own restrictions."""
-    r = rules()
-    lim = device_limits(device_id)
-    for k in ("search_enabled", "mode", "max_minutes", "block_shorts"):
+    with _lock:
+        r = rules()
+        lim = device_limits(device_id)
+        r["policy_us"] = time.time_ns() // 1000
+        r["reviewed_only"] = lim["reviewed_only"]
+        r["offline_hours"] = lim["offline_hours"]
+    # A family Pick is not an exception to restrictions explicitly set for this child.
+    r["pick_limits"] = {"blocked_words": lim["blocked_words"], "max_minutes": lim["max_minutes"],
+                        "block_shorts": lim["block_shorts"]}
+    for k in ("search_enabled", "autoplay", "mode", "max_minutes", "block_shorts"):
         if lim[k] is not None:
             r[k] = lim[k]
     r["blocked_words"] = r["blocked_words"] + [w for w in lim["blocked_words"] if w not in r["blocked_words"]]
     for k in ("blocked_channels", "blocked_videos", "allowed_channels"):
         r[k] = r[k] + lim[k]
+    if r["reviewed_only"]:
+        r["approved_videos"] = lim["reviewed_videos"]
+        r["search_enabled"] = False
     blocked_here = {v["id"] for v in lim["blocked_videos"]}
     r["approved_videos"] = [v for v in r["approved_videos"] if v["id"] not in blocked_here]
     r["schedules"] = [s for s in r["schedules"] if not s.get("devices") or device_id in s["devices"]]
     if lim["watching"] is False:
         r["override"] = {"watching": False, "until": None, "device": True}
     return r
+
+
+def reviewed_downloads() -> list[dict]:
+    """Private selections are cached once on the server, never added to another child's library."""
+    with _lock:
+        return [v for d in _settings["devices"].values() if d["limits"].get("reviewed_only")
+                and d["limits"].get("offline_hours", 24) for v in d["limits"].get("reviewed_videos", [])]
+
+
+def note_policy_sync(device_id: str, revision: str) -> None:
+    with _lock:
+        d = _by_id(device_id)
+        if d and (revision != d.get("synced_revision") or time.time() - d.get("last_sync", 0) > 60):
+            d.update(last_sync=time.time(), synced_revision=revision)
+            _save()
 
 
 # ---- parent accounts (for the parent app) ----
@@ -412,6 +486,8 @@ def add_parent(name: str, pin: str) -> dict:
             raise ValueError("There's already a parent with that name")
         salt = secrets.token_hex(16)
         p = {"id": secrets.token_hex(4), "name": name, "salt": salt, "pin": _hash_pin(pin, salt), "created": time.time()}
+        if not _settings["parents"]:
+            _settings["local_login"] = True
         _settings["parents"].append(p)
         _save()
         return {"id": p["id"], "name": name}
@@ -439,7 +515,7 @@ def create_first_parent(code: str, name: str, pin: str) -> dict:
         expected = setup_code()
         if expected is None:
             raise PermissionError("A parent account already exists. Sign in instead.")
-        if not secrets.compare_digest(code.strip(), expected):
+        if not code.isascii() or not secrets.compare_digest(code.strip(), expected):
             _failed["__setup__"] = recent + [now]
             raise PermissionError("That setup code isn't right. It's in the server's log.")
         p = add_parent(name, pin)
@@ -450,12 +526,14 @@ def create_first_parent(code: str, name: str, pin: str) -> dict:
 
 def remove_parent(parent_id: str) -> None:
     with _lock:
+        if len(_settings["parents"]) == 1:
+            raise ValueError("Keep at least one parent account")
         _settings["parents"] = [p for p in _settings["parents"] if p["id"] != parent_id]
         _settings["parent_sessions"] = {t: s for t, s in _settings["parent_sessions"].items() if s["parent"] != parent_id}
         _save()
 
 
-def change_pin(parent_id: str, old: str, new: str) -> None:
+def change_pin(parent_id: str, old: str, new: str, current_token: str | None = None) -> None:
     if not _valid_pin(new):
         raise ValueError("The new PIN needs 4 to 8 digits")
     with _lock:
@@ -464,26 +542,86 @@ def change_pin(parent_id: str, old: str, new: str) -> None:
             raise ValueError("Your current PIN isn't right")
         p["salt"] = secrets.token_hex(16)
         p["pin"] = _hash_pin(new, p["salt"])
+        _settings["parent_sessions"] = {
+            token: session for token, session in _settings["parent_sessions"].items()
+            if session["parent"] != parent_id or token == current_token
+        }
         _save()
 
 
 def parent_login(name: str, pin: str, device_name: str) -> str:
     key = name.strip().lower()
     now = time.time()
-    recent = [t for t in _failed.get(key, []) if now - t < 300]
-    if len(recent) >= 5:
-        raise PermissionError("Too many wrong PINs. Try again in a few minutes.")
     with _lock:
         p = next((p for p in _settings["parents"] if p["name"].lower() == key), None)
-        if not p or not secrets.compare_digest(_hash_pin(pin, p["salt"]), p["pin"]):
+        # Avoid keeping an unbounded list of names supplied by unauthenticated clients.
+        key = "login:" + (p["id"] if p else "unknown")
+        recent = [t for t in _failed.get(key, []) if now - t < 300]
+        if len(recent) >= 5:
+            raise PermissionError("Too many wrong PINs. Try again in a few minutes.")
+        if not p or not _valid_pin(pin) or not secrets.compare_digest(_hash_pin(pin, p["salt"]), p["pin"]):
             _failed[key] = recent + [now]
             raise PermissionError("That name or PIN isn't right")
         _failed.pop(key, None)
         token = secrets.token_urlsafe(32)
-        _settings["parent_sessions"][token] = {"parent": p["id"], "device": device_name.strip()[:40] or "Phone",
+        _prune_sessions()
+        _settings["parent_sessions"][token] = {"id": secrets.token_hex(16), "parent": p["id"], "device": device_name.strip()[:40] or "Phone",
                                                "created": now, "last_seen": now}
         _save()
         return token
+
+
+def local_login() -> bool:
+    with _lock:
+        return bool(_settings["parents"] and _settings.get("local_login", True))
+
+
+def set_local_login(required: bool) -> None:
+    with _lock:
+        if not _settings["parents"]:
+            raise ValueError("Create a parent account first")
+        _settings["local_login"] = required
+        _save()
+
+
+def _prune_sessions() -> None:
+    now = time.time()
+    sessions = _settings["parent_sessions"]
+    expired = [t for t, s in sessions.items() if not s.get("id") or
+               now - s.get("migrated_at", s["created"]) >= 30 * 86400 or now - s["last_seen"] >= 7 * 86400]
+    if expired:
+        for t in expired:
+            del sessions[t]
+        _save()
+
+
+def connection_proof(handle: str, challenge: str, target: str) -> str | None:
+    """Authenticate an address change without sending a bearer token over the legacy port."""
+    with _lock:
+        for token in (*_settings["devices"], *_settings["parent_sessions"]):
+            key = token.encode()
+            if hmac.compare_digest(hashlib.sha256(key).hexdigest(), handle):
+                message = f"kidview-upgrade-v1|{challenge}|{target}".encode()
+                return hmac.digest(key, message, "sha256").hex()
+    return None
+
+
+def sessions(current_token: str | None) -> list[dict]:
+    with _lock:
+        _prune_sessions()
+        names = {p["id"]: p["name"] for p in _settings["parents"]}
+        return [dict(id=s["id"], name=names[s["parent"]], device=s["device"],
+                     last_seen=s["last_seen"], current=t == current_token)
+                for t, s in _settings["parent_sessions"].items() if s["parent"] in names]
+
+
+def revoke_session(session_id: str) -> bool:
+    with _lock:
+        for t, s in list(_settings["parent_sessions"].items()):
+            if s.get("id") == session_id:
+                parent_logout(t)
+                return True
+        return False
 
 
 def parent_session(token: str | None) -> dict | None:
@@ -491,6 +629,7 @@ def parent_session(token: str | None) -> dict | None:
     if not token:
         return None
     with _lock:
+        _prune_sessions()
         s = _settings["parent_sessions"].get(token)
         if not s:
             return None
@@ -511,10 +650,12 @@ def parent_logout(token: str) -> None:
 
 # ---- activity log ----
 
-def _db() -> sqlite3.Connection:
-    con = sqlite3.connect(DB_FILE, timeout=10)
-    con.row_factory = sqlite3.Row
-    return con
+@contextmanager
+def _db():
+    # A sqlite3 connection's context manager commits or rolls back, but leaves the file open.
+    with closing(sqlite3.connect(DB_FILE, timeout=10)) as con, con:
+        con.row_factory = sqlite3.Row
+        yield con
 
 
 with _db() as _con:
@@ -526,6 +667,7 @@ with _db() as _con:
     if "device_id" not in {r[1] for r in _con.execute("PRAGMA table_info(events)")}:
         _con.execute("ALTER TABLE events ADD COLUMN device_id TEXT")  # so renaming a device keeps its history
     _con.execute("CREATE INDEX IF NOT EXISTS events_ts ON events(ts)")
+    _con.execute("CREATE INDEX IF NOT EXISTS events_device_ts ON events(device_id, ts)")
 
 _last_prune = 0.0
 

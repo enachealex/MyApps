@@ -6,10 +6,12 @@ Checking is silent; installing happens only when a parent presses "Update now".
 """
 from __future__ import annotations
 
+import base64
 import hashlib
 import io
 import json
 import os
+import re
 import shutil
 import tarfile
 import threading
@@ -18,7 +20,7 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 SITE = "https://myapps.thejumpvault.com/kidview/"   # set from scripts/site.json by scripts/release.ps1
 LATEST = SITE + "latest.json"
 
@@ -49,11 +51,30 @@ def is_newer(latest: str, current: str | None = None) -> bool:
     return _parse(latest) > _parse(current or VERSION)
 
 
+def verified_release(envelope: dict) -> dict:
+    """Only trust the signed payload. Top-level fields support pre-signature clients."""
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import padding
+    from cryptography.exceptions import InvalidSignature
+
+    key = serialization.load_der_public_key(base64.b64decode(Path(__file__).with_name("release-key.txt").read_bytes()))
+    try:
+        payload = base64.b64decode(envelope["signed"], validate=True)
+        signature = base64.b64decode(envelope["signature"], validate=True)
+        key.verify(signature, payload, padding.PKCS1v15(), hashes.SHA256())
+    except (InvalidSignature, KeyError, ValueError, TypeError) as e:
+        raise ValueError("Invalid or missing release signature") from e
+    release = json.loads(payload)
+    if not isinstance(release, dict) or not re.fullmatch(r"\d+\.\d+\.\d+", str(release.get("version", ""))):
+        raise ValueError("Invalid release version")
+    return release
+
+
 def fetch_latest(timeout: float = 10) -> dict:
     """The published release manifest (latest.json). Raises if the site can't be reached."""
     req = urllib.request.Request(LATEST, headers={"User-Agent": f"KidView/{VERSION}", "Cache-Control": "no-cache"})
     with urllib.request.urlopen(req, timeout=timeout) as res:
-        return json.load(res)
+        return verified_release(json.load(res))
 
 
 def can_update_itself() -> bool:
@@ -85,7 +106,7 @@ def _check_own() -> None:
         req = urllib.request.Request(f"{SITE}{VERSION}/release.json",
                                      headers={"User-Agent": f"KidView/{VERSION}", "Cache-Control": "no-cache"})
         with urllib.request.urlopen(req, timeout=10) as res:
-            rel = json.load(res)
+            rel = verified_release(json.load(res))
         with _lock:
             _own["release"] = rel
     except Exception:
@@ -143,11 +164,18 @@ def with_fingerprint(path: str, sha: str | None) -> str:
 def download(rel: dict, key: str) -> bytes:
     """Downloads one file of a release (e.g. "windows", "server") and checks it isn't damaged."""
     path = rel[key]
-    url = urllib.parse.urljoin(LATEST, with_fingerprint(path, rel.get("sha256", {}).get(path)))
+    want = rel.get("sha256", {}).get(path)
+    if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+/[A-Za-z0-9_.-]+", path):
+        raise ValueError("invalid update file")
+    if not isinstance(want, str) or not re.fullmatch("[0-9a-fA-F]{64}", want):
+        raise ValueError("the update is missing a valid checksum")
+    url = urllib.parse.urljoin(LATEST, with_fingerprint(path, want))
+    if not url.startswith(SITE) or not url.startswith("https://"):
+        raise ValueError("invalid update address")
     req = urllib.request.Request(url, headers={"User-Agent": f"KidView/{VERSION}"})
     with urllib.request.urlopen(req, timeout=300) as res:
         data = res.read()
-    if (want := rel.get("sha256", {}).get(path)) and hashlib.sha256(data).hexdigest() != want:
+    if hashlib.sha256(data).hexdigest() != want.lower():
         raise ValueError("the download was damaged")
     return data
 

@@ -96,7 +96,15 @@ foreach ($k in $files.Keys) {
     $sha[$path] = (Get-FileHash "$out\$($files[$k])" -Algorithm SHA256).Hash.ToLower()
 }
 $release.sha256 = $sha
-[IO.File]::WriteAllText("$PWD\$out\release.json", ($release | ConvertTo-Json -Depth 4))
+$manifestPath = "$PWD\$out\release.json"
+$utf8 = [Text.UTF8Encoding]::new($false)
+[IO.File]::WriteAllText($manifestPath, ($release | ConvertTo-Json -Depth 4), $utf8)
+$java = if ($env:JAVA_HOME) { Join-Path $env:JAVA_HOME "bin\java.exe" } else { "java" }
+$signature = & $java scripts/SignRelease.java $manifestPath
+if ($LASTEXITCODE -ne 0 -or !$signature) { throw "Could not sign release manifest" }
+$release.signed = [Convert]::ToBase64String([IO.File]::ReadAllBytes($manifestPath))
+$release.signature = $signature.Trim()
+[IO.File]::WriteAllText($manifestPath, ($release | ConvertTo-Json -Depth 4), $utf8)
 
 Write-Host "==> Uploading the draft" -ForegroundColor Cyan
 Send-ToSite $cfg $out $Version

@@ -236,7 +236,8 @@ private fun LazyListScope.recommended(vm: ParentViewModel) {
     }
     item {
         val basedOn = rec.optJSONArray("based_on")?.strings().orEmpty()
-        Text(if (rec.optBoolean("personal")) "Exactly what ${vm.kidName} sees on Home, based on what they watch most: ${basedOn.joinToString(", ")}."
+        Text(if (rec.optBoolean("reviewed_only")) "Only personally approved videos can play. Manage them in Restrictions."
+            else if (rec.optBoolean("personal")) "Exactly what ${vm.kidName} sees on Home, based on what they watch most: ${basedOn.joinToString(", ")}."
             else "${vm.kidName} hasn't watched much yet, so they see a starter mix of funny and educational videos.",
             color = Muted, fontSize = 13.sp)
     }
@@ -245,9 +246,11 @@ private fun LazyListScope.recommended(vm: ParentViewModel) {
         item { Text(sec.str("title"), fontWeight = FontWeight.Bold, fontSize = 17.sp) }
         val videos = sec.optJSONArray("videos")?.objects().orEmpty()
         items(videos, key = { sec.str("title") + it.str("id") }) { v ->
-            VideoRow(vm, v, actions = listOf(
+            if (v.str("reason").isNotBlank()) Text(v.str("reason"), color = Muted, fontSize = 13.sp)
+            VideoRow(vm, v, actions = listOfNotNull(
                 VideoAction("Block video", true) { vm.blockFromKids("blocked_videos", videoItem(v), "Video blocked") },
                 VideoAction("Block channel", true) { vm.blockFromKids("blocked_channels", channelItem(v), "Blocked ${v.str("channel")}") },
+                if (rec.optBoolean("reviewed_only")) null else VideoAction("Approve for ${vm.kidName}") { vm.kidSel?.let { vm.listAdd("reviewed_videos", videoItem(v), "Approved for ${vm.kidName}", it) } },
                 VideoAction("Add to Picks") { vm.listAdd("approved_videos", videoItem(v), "Added to Picks") },
             ))
         }
@@ -264,9 +267,25 @@ private fun LazyListScope.restrictions(vm: ParentViewModel, k: JSONObject) {
             SwitchRow("Watching on this device", "Off = $name can't watch anything, even offline videos", lim.optBoolean("watching", true)) {
                 vm.setKidLimit("watching", it)
             }
-            OptionRow("Searching", lim.opt("search_enabled"), familyOption(fam.optBoolean("search_enabled", true).let { if (it) "On" else "Off" }),
+            if (lim.has("reviewed_only")) {
+                SwitchRow("Only videos I approve", "Only this child's list, including offline. Hides search and family Picks.", lim.optBoolean("reviewed_only")) {
+                    vm.setKidLimit("reviewed_only", it)
+                }
+                ChoiceRow("Allow offline after sync", lim.optInt("offline_hours", 24),
+                    listOf(0 to "Online only", 1 to "1 hour", 6 to "6 hours", 24 to "1 day", 72 to "3 days", 168 to "7 days")) {
+                    vm.setKidLimit("offline_hours", it)
+                }
+                val last = if (k.isNull("last_sync")) "Never" else agoText(k.optDouble("last_sync"))
+                val sync = if (k.optBoolean("policy_current")) "Up to date" else "Waiting for device"
+                Text("Last policy sync · $last · $sync. Changes reach this device when it reconnects.", color = Muted, fontSize = 13.sp)
+            }
+            if (!lim.optBoolean("reviewed_only")) OptionRow("Searching", lim.opt("search_enabled"), familyOption(fam.optBoolean("search_enabled", true).let { if (it) "On" else "Off" }),
                 listOf(true to "On", false to "Off")) { vm.setKidLimit("search_enabled", it) }
-            OptionRow("What can they find?", lim.opt("mode"), familyOption(if (fam.str("mode") == "allowlist") "Approved" else "Filtered"),
+            if (fam.has("autoplay")) {
+                OptionRow("Autoplay", lim.opt("autoplay"), familyOption(if (fam.optBoolean("autoplay")) "On" else "Off"),
+                    listOf(true to "On", false to "Off")) { vm.setKidLimit("autoplay", it) }
+            }
+            if (!lim.optBoolean("reviewed_only")) OptionRow("What can they find?", lim.opt("mode"), familyOption(if (fam.str("mode") == "allowlist") "Approved" else "Filtered"),
                 listOf("blocklist" to "Filtered", "allowlist" to "Approved")) { vm.setKidLimit("mode", it) }
             OptionRow("Longest video", lim.opt("max_minutes"), familyOption(fam.optInt("max_minutes").let { if (it == 0) "No limit" else "$it min" }),
                 listOf(0 to "No limit", 10 to "10 min", 15 to "15 min", 20 to "20 min", 30 to "30 min", 45 to "45 min", 60 to "1 hour")) {
@@ -308,12 +327,14 @@ private fun LazyListScope.restrictions(vm: ParentViewModel, k: JSONObject) {
         }
     }
     listOf(
+        Triple("reviewed_videos", "Approved for $name", "Add videos you have reviewed. With personal approvals on, these download over Wi-Fi. An empty list allows nothing. Blocks still apply."),
         Triple("blocked_channels", "Blocked channels", "Nothing from these for $name."),
         Triple("allowed_channels", "Allowed channels", "Extra channels $name can watch when set to Approved."),
         Triple("blocked_videos", "Blocked videos", "Single videos blocked for $name."),
     ).forEach { (key, title, sub) ->
         item {
-            val kind = if (key == "blocked_videos") "video" else "channel"
+            if (!lim.has(key)) return@item
+            val kind = if (key.endsWith("_videos")) "video" else "channel"
             val list = lim.optJSONArray(key)?.objects().orEmpty()
             Section(title, sub) {
                 AddRow(if (kind == "channel") "Channel link or @handle" else "YouTube video link", "Add") { vm.addByLink(kind, it, key, device = id) }

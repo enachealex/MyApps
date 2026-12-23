@@ -1,7 +1,6 @@
 package com.family.kidview
 
 import android.annotation.SuppressLint
-import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import android.view.MotionEvent
@@ -14,10 +13,14 @@ import androidx.activity.compose.setContent
 import androidx.annotation.OptIn
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -54,34 +57,27 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.MergingMediaSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.ui.PlayerView
 import coil3.compose.AsyncImage
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withContext
 import kotlin.math.abs
 
-/**
- * Full-screen player. Plays one video and stops: no autoplay, no links out to YouTube. Everything
- * streams through the home server.
- *
- * While a video plays, nothing covers it: no close button, no controls, no phone bars. A tap brings
- * them all back, plus a row of other videos peeking up from the bottom; tapping that row slides it up
- * to show the whole thumbnails and names. The videos come from the same filtered recommendations as
- * the home screen (or the saved videos when there's no internet).
- */
+/** One player for the filtered queue. Each transition requires a fresh permission check. */
 @OptIn(UnstableApi::class)
 class PlayerActivity : ComponentActivity() {
     private var player: ExoPlayer? = null
     private var playerView: PlayerView? = null
     private val state = mutableStateOf<UiState>(UiState.Loading)
     private val controlsVisible = mutableStateOf(false)
-    private val more = mutableStateOf<List<Video>>(emptyList())
     /** Whether this video is in the Saved tab (the heart, top right). */
     private val saved = mutableStateOf(false)
     /** The "⏩ 20 seconds" bubble while skipping with taps. */
@@ -104,52 +100,84 @@ class PlayerActivity : ComponentActivity() {
     sealed interface UiState {
         data object Loading : UiState
         data object Playing : UiState
-        data class Message(val emoji: String, val title: String, val sub: String) : UiState
+        data class Message(val emoji: String, val title: String, val sub: String,
+                           val locked: Boolean = false) : UiState
+        data class Ended(val seconds: Int? = null) : UiState
     }
+
+    private lateinit var api: Api
+    private lateinit var initial: VideoQueue
+    private var queue by mutableStateOf<VideoQueue?>(null)
+    private var loadJob: Job? = null
+    private var watchJob: Job? = null
+    private var recommendationsJob: Job? = null
+    private var recommendations by mutableStateOf(emptyList<Video>())
+    private var contentRev: String? = null
+    private var warmJob: Job? = null
+    private var countdownJob: Job? = null
+    private var local = false
+    private var foreground = false
+    private var autoplay = false
+    private var autoplayCancelled = false
+    private var warmed: String? = null
+    private val saving = mutableSetOf<String>()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         // Draw behind the phone's bars, so the video doesn't jump when they appear.
         WindowCompat.setDecorFitsSystemWindows(window, false)
         showSystemBars(false)
+        api = Api.from(this) ?: return finish()
+        val source = savedInstanceState ?: intent.extras ?: return finish()
+        val id = source.getString("id") ?: return finish()
+        val ids = source.getStringArrayList("ids") ?: return finish()
+        val titles = source.getStringArrayList("titles") ?: return finish()
+        initial = VideoQueue.start(ids.mapIndexed { i, vid ->
+            Video(vid, titles.getOrNull(i).orEmpty(), "", null)
+        }, id) ?: return finish()
+        autoplayCancelled = source.getBoolean("cancelled")
+        contentRev = source.getString("contentRev")
 
-        val api = Api.from(this) ?: return finish()
-        val id = intent.getStringExtra("id") ?: return finish()
-        val exo = ExoPlayer.Builder(this).build().also { player = it }
-        saved.value = id in Prefs(this).savedIds
-
+        // A shorter initial buffer on the home network, with the usual recovery buffer after a stall.
+        val loadControl = DefaultLoadControl.Builder()
+            .setBufferDurationsMs(15_000, 30_000, 500, 2_000).build()
+        val exo = ExoPlayer.Builder(this).setLoadControl(loadControl).build().also { player = it }
         exo.addListener(object : Player.Listener {
             override fun onPlaybackStateChanged(s: Int) {
                 if (s == Player.STATE_READY && state.value == UiState.Loading) {
                     state.value = UiState.Playing
-                    playerView?.hideController()   // start with nothing over the video
+                    playerView?.hideController()
+                    loadRecommendations()
+                    monitorPlayback()
                 }
-                if (s == Player.STATE_ENDED) state.value = UiState.Message("🎉", "All done!", "Pick another video when you're ready.")
+                if (s == Player.STATE_ENDED && state.value == UiState.Playing) ended()
+            }
+
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                if (isPlaying) warmNext()
             }
 
             override fun onPlayerError(error: PlaybackException) {
-                // Most likely a grown-up blocked this video or watching time ended.
-                lifecycleScope.launch {
-                    val paused = runCatching { api.home().also { Watching.save(this@PlayerActivity, it.raw) }.paused }
-                        .getOrDefault(Watching.pausedNow(this@PlayerActivity))
-                    state.value = if (paused) timeIsOver()
-                    else UiState.Message("🙈", "This video stopped", "Let's pick a different one.")
+                if (state.value == UiState.Playing || state.value == UiState.Loading) {
+                    showMessage(if (Watching.pausedNow(this@PlayerActivity)) timeIsOver()
+                        else UiState.Message("🙈", "This video stopped", "Try again or pick another video."))
                 }
             }
         })
 
         setContent {
+            val current = queue ?: initial
             MaterialTheme {
                 PlayerScreen(
                     exo = exo,
                     state = state.value,
                     controlsVisible = controlsVisible.value,
-                    more = more.value,
+                    queue = current,
+                    recommendations = recommendations,
                     api = api,
                     seekBubble = seekBubble.value,
                     saved = saved.value,
-                    onToggleSaved = { toggleSaved(api, id) },
+                    onToggleSaved = { toggleSaved(api, current.current.id) },
                     onPlayerView = { view ->
                         playerView = view
                         view.setOnTouchListener(::onPlayerTouch)
@@ -160,82 +188,251 @@ class PlayerActivity : ComponentActivity() {
                         })
                     },
                     onKeepControls = { keep ->
-                        // While the row of videos is open, leave everything on screen until a choice is made.
                         playerView?.apply {
                             controllerShowTimeoutMs = if (keep) 0 else CONTROLS_TIMEOUT_MS
                             showController()
                         }
                     },
-                    onPlay = { v -> playNext(v) },
+                    onPlay = { if (queue === current && state.value !is UiState.Message) select(current.pick(it)) },
+                    onPrevious = { select(current.back()) },
+                    onNext = { select(current.forward()) },
+                    onReplay = { select(current) },
+                    onCancelAutoplay = { autoplayCancelled = true; showMessage(UiState.Ended()) },
                     onClose = { finish() },
                 )
             }
         }
+    }
 
-        // Other videos for the row at the bottom.
-        lifecycleScope.launch {
-            val videos = runCatching { api.recommended().flatMap { it.second } }.getOrDefault(emptyList())
-                .ifEmpty { Library.saved(this@PlayerActivity) }
-            more.value = videos.filter { it.id != id }.distinctBy { it.id }.take(20)
-        }
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        if (!::initial.isInitialized) return
+        val current = queue ?: initial
+        outState.putString("id", current.current.id)
+        outState.putStringArrayList("ids", ArrayList(current.items.map { it.id }))
+        outState.putStringArrayList("titles", ArrayList(current.items.map { it.title }))
+        outState.putBoolean("cancelled", autoplayCancelled)
+        outState.putString("contentRev", contentRev)
+    }
 
-        // Watching time can end mid-video, even with no internet (saved videos).
-        lifecycleScope.launch {
-            while (true) {
-                delay(20_000)
-                if (state.value !is UiState.Message && Watching.pausedNow(this@PlayerActivity)) {
-                    exo.pause()
-                    state.value = timeIsOver()
-                }
-            }
-        }
-
-        val onDevice = Library.videoFile(this, id)
-        if (onDevice.exists()) {
-            // A saved video: play it from this device. Still respect watching time.
-            lifecycleScope.launch {
-                val paused = try {
-                    withTimeout(4_000) { api.home().also { Watching.save(this@PlayerActivity, it.raw) }.paused }
-                } catch (e: Exception) {
-                    Watching.pausedNow(this@PlayerActivity)
-                }
-                if (paused) {
-                    state.value = timeIsOver()
-                } else {
-                    exo.setMediaItem(MediaItem.fromUri(Uri.fromFile(onDevice)))
+    private fun select(target: VideoQueue, automatic: Boolean = false) {
+        val exo = player ?: return
+        if (!foreground || isFinishing) return
+        cancelPending()
+        recommendationsJob?.cancel()
+        recommendations = emptyList()
+        exo.stop()
+        exo.clearMediaItems()
+        playerView?.controllerShowTimeoutMs = CONTROLS_TIMEOUT_MS
+        playerView?.hideController()
+        controlsVisible.value = false
+        queue = target
+        state.value = UiState.Loading
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        val id = target.current.id
+        saved.value = id in Prefs(this).savedIds
+        val file = Library.videoFile(this, id)
+        local = file.isFile && id in Watching.permitted(this)
+        warmed = null
+        loadJob = lifecycleScope.launch {
+            try {
+                if (local) {
+                    val video = withContext(Dispatchers.IO) { Library.saved(this@PlayerActivity).firstOrNull { it.id == id } }
+                    if (video == null) { showMessage(unavailable()); return@launch }
+                    val stop = checkAccess(id, true)
+                    if (stop != null) { showMessage(stop); return@launch }
+                    if (automatic && !autoplay) { showMessage(UiState.Ended()); return@launch }
+                    exo.setMediaItem(MediaItem.fromUri(Uri.fromFile(file)))
                     exo.prepare()
                     exo.playWhenReady = true
-                    Library.recordWatched(this@PlayerActivity,
-                        Video(id, intent.getStringExtra("title").orEmpty(), intent.getStringExtra("channel").orEmpty(), null))
+                    Library.recordWatched(this@PlayerActivity, video)
                     runCatching { Library.uploadWatched(this@PlayerActivity, api) }
-                }
-            }
-            return
-        }
-
-        lifecycleScope.launch {
-            try {
-                val play = api.play(id)
-                when {
-                    play.paused -> {
-                        runCatching { Watching.save(this@PlayerActivity, api.home().raw) }
-                        state.value = timeIsOver()
+                } else if (intent.getBooleanExtra("offline", false)) {
+                    showMessage(unavailable())
+                } else {
+                    val play = api.play(id, automatic)
+                    if (play.raw.has("off_periods")) updatePolicy(play.raw)
+                    if (play.allowed && !play.raw.has("policy_us")) {
+                        showMessage(UiState.Message("🔒", "Update the home computer", "Ask a grown-up to update the KidView server."))
+                        return@launch
                     }
-                    !play.allowed || play.streams.isEmpty() ->
-                        state.value = UiState.Message("🙈", "This one isn't available", "Let's pick a different video.")
-                    else -> {
-                        saved.value = play.saved
-                        start(exo, api, play)
+                    autoplay = play.raw.optBoolean("autoplay", false)
+                    when {
+                        play.paused || Watching.pausedNow(this@PlayerActivity) -> showMessage(timeIsOver())
+                        automatic && !autoplay && play.raw.has("autoplay") -> showMessage(UiState.Ended())
+                        !play.allowed || play.streams.isEmpty() -> showMessage(unavailable())
+                        else -> {
+                            saved.value = play.saved
+                            start(exo, api, play)
+                        }
                     }
                 }
             } catch (e: ApiException) {
-                state.value = UiState.Message("📡", "Can't connect", e.message ?: "")
+                showMessage(connectionError(e))
             }
         }
     }
 
+    /** Always ask again at a transition. Only connection loss permits the cached offline policy. */
+    private suspend fun checkAccess(id: String, fromDevice: Boolean): UiState.Message? {
+        val status = try {
+            api.playbackStatus(id, fromDevice)
+        } catch (e: ApiException) {
+            if (e.code != 0) return connectionError(e)
+            null
+        }
+        if (status != null) updatePolicy(status)
+        val prefs = Prefs(this)
+        if (fromDevice && id !in Watching.permitted(this)) return unavailable()
+        autoplay = prefs.autoplay && prefs.periodsUntil > System.currentTimeMillis() / 1000
+        return when {
+            status?.optBoolean("paused") == true || Watching.pausedNow(this) -> timeIsOver()
+            status?.optBoolean("allowed", true) == false -> unavailable()
+            else -> null
+        }
+    }
+
+    private fun updatePolicy(status: org.json.JSONObject) {
+        if (!Watching.save(this, status, api)) return
+        val rev = status.optString("content_rev")
+        if (rev.isNotEmpty() && !contentRev.isNullOrEmpty() && rev != contentRev) {
+            // The original list may now contain blocked titles. Discard it before showing new choices.
+            val video = queue?.current ?: return
+            queue = VideoQueue.start(listOf(video), video.id)
+            warmJob?.cancel()
+            recommendationsJob?.cancel()
+            recommendations = emptyList()
+            if (state.value is UiState.Ended) {
+                countdownJob?.cancel()
+                state.value = UiState.Ended()
+                window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            }
+            if (state.value == UiState.Playing || state.value is UiState.Ended) loadRecommendations()
+        }
+        contentRev = rev
+    }
+
+    private fun loadRecommendations() {
+        recommendationsJob?.cancel()
+        recommendationsJob = lifecycleScope.launch {
+            val offlineOnly = intent.getBooleanExtra("offline", false)
+            try {
+                if (offlineOnly) {
+                    Library.refresh(this@PlayerActivity, api)
+                    recommendations = Library.saved(this@PlayerActivity)
+                } else {
+                    val home = api.home()
+                    if (home.paused) { showMessage(timeIsOver()); return@launch }
+                    recommendations = home.picks
+                    if (home.searchEnabled) recommendations = api.recommended().flatMap { it.second } + home.picks
+                }
+            } catch (e: ApiException) {
+                if (e.code == 401) showMessage(connectionError(e))
+                else if (e.code == 0) recommendations = Library.saved(this@PlayerActivity)
+            }
+        }
+    }
+
+    private fun warmNext() {
+        val next = queue?.next ?: return
+        if (!foreground || !autoplay || autoplayCancelled || warmed == next.id ||
+            player?.isPlaying != true || intent.getBooleanExtra("offline", false) ||
+            Library.videoFile(this, next.id).isFile) return
+        warmed = next.id
+        warmJob = lifecycleScope.launch {
+            try { api.prepare(next.id) } catch (_: ApiException) { /* Play will retry normally. */ }
+        }
+    }
+
+    private fun ended() {
+        val current = queue ?: return
+        pendingToggle?.cancel()
+        seekBubble.value = null
+        if (Watching.pausedNow(this)) { showMessage(timeIsOver()); return }
+        if (!foreground || !autoplay || autoplayCancelled || current.next == null) { showMessage(UiState.Ended()); return }
+        countdownJob = lifecycleScope.launch {
+            for (remaining in 5 downTo 1) {
+                state.value = UiState.Ended(remaining)
+                delay(1000)
+            }
+            if (Watching.pausedNow(this@PlayerActivity)) showMessage(timeIsOver())
+            else if (foreground && autoplay && !autoplayCancelled) select(current.forward(), automatic = true)
+            else showMessage(UiState.Ended())
+        }
+        monitorPlayback(immediate = true)
+    }
+
+    private fun unavailable() = UiState.Message("🙈", "This one isn't available", "Let's pick a different video.")
+    private fun connectionError(e: ApiException): UiState.Message {
+        if (e.code == 401) {
+            Prefs(this).token = null
+            return UiState.Message("🔒", "Please reconnect this device", "Ask a grown-up for help.", locked = true)
+        }
+        return UiState.Message("📡", "Can't connect", e.message.orEmpty())
+    }
+
+    private fun cancelPending() {
+        watchJob?.cancel()
+        loadJob?.cancel()
+        warmJob?.cancel()
+        countdownJob?.cancel()
+        pendingToggle?.cancel()
+        bubbleJob?.cancel()
+        seekBubble.value = null
+        seekSide = 0
+    }
+
+    private fun showMessage(message: UiState) {
+        cancelPending()
+        if (message is UiState.Message) recommendationsJob?.cancel()
+        state.value = message
+        player?.stop()
+        player?.clearMediaItems()
+        window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        if (message is UiState.Ended && foreground) monitorPlayback(immediate = true)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        foreground = true
+        if (!::initial.isInitialized) return
+        if (queue == null) select(initial)
+        else if (state.value == UiState.Playing || state.value is UiState.Ended) monitorPlayback(immediate = true)
+    }
+
+    private fun monitorPlayback(immediate: Boolean = false) {
+        watchJob?.cancel()
+        watchJob = lifecycleScope.launch {
+            if (!immediate) delay(POLICY_CHECK_MS)
+            while (true) {
+                val current = queue
+                if (current == null || (state.value != UiState.Playing && state.value !is UiState.Ended)) break
+                val stop = checkAccess(current.current.id, local)
+                if (stop != null) { showMessage(stop); break }
+                if ((state.value as? UiState.Ended)?.seconds != null && !autoplay) {
+                    showMessage(UiState.Ended())
+                    break
+                }
+                warmNext()
+                delay(POLICY_CHECK_MS)
+            }
+        }
+    }
+
+    override fun onPause() {
+        foreground = false
+        watchJob?.cancel()
+        player?.pause()
+        if (countdownJob?.isActive == true) showMessage(UiState.Ended())
+        else if (state.value == UiState.Loading) {
+            showMessage(UiState.Message("⏸", "Video paused", "Tap Play to start again."))
+        }
+        super.onPause()
+    }
+
     /** The heart: adds the video to the Saved tab, or takes it out. */
     private fun toggleSaved(api: Api, id: String) {
+        if (!saving.add(id)) return
         val want = !saved.value
         saved.value = want
         playerView?.showController()   // keep the controls up a little longer
@@ -245,9 +442,11 @@ class PlayerActivity : ComponentActivity() {
                 val prefs = Prefs(this@PlayerActivity)
                 prefs.savedIds = if (want) prefs.savedIds + id else prefs.savedIds - id
             } catch (e: ApiException) {
-                saved.value = !want
+                if (queue?.current?.id == id) saved.value = !want
                 Toast.makeText(this@PlayerActivity,
                     if (e.code == 0) "Can't reach home right now. Try again on home Wi-Fi." else e.message, Toast.LENGTH_SHORT).show()
+            } finally {
+                saving.remove(id)
             }
         }
     }
@@ -311,19 +510,11 @@ class PlayerActivity : ComponentActivity() {
         }
     }
 
-    private fun playNext(v: Video) {
-        startActivity(Intent(this, PlayerActivity::class.java)
-            .putExtra("id", v.id).putExtra("title", v.title).putExtra("channel", v.channel))
-        finish()
-    }
-
     private fun timeIsOver() =
-        UiState.Message("🌙", "Video time is over for now", Watching.backText(Watching.backAt(this)))
+        UiState.Message("🌙", "Video time is over for now", Watching.backText(Watching.backAt(this)), locked = true)
 
     private fun start(exo: ExoPlayer, api: Api, play: Play) {
-        val http = DefaultHttpDataSource.Factory()
-            .setConnectTimeoutMs(15_000)
-            .setReadTimeoutMs(60_000)
+        val http = OkHttpDataSource.Factory(api.connection.client)
             .setDefaultRequestProperties(mapOf("Authorization" to "Bearer ${api.token}"))
         val factory = ProgressiveMediaSource.Factory(http)
         // Higher quality videos come as separate picture and sound streams; play them together.
@@ -347,6 +538,7 @@ class PlayerActivity : ComponentActivity() {
     }
 
     companion object {
+        const val POLICY_CHECK_MS = 5_000L
         const val CONTROLS_TIMEOUT_MS = 3000
         const val SEEK_STEP_MS = 10_000L
         /** How soon the next tap must come to keep skipping. */
@@ -370,7 +562,8 @@ private fun PlayerScreen(
     exo: ExoPlayer,
     state: PlayerActivity.UiState,
     controlsVisible: Boolean,
-    more: List<Video>,
+    queue: VideoQueue,
+    recommendations: List<Video>,
     api: Api,
     seekBubble: PlayerActivity.SeekBubble?,
     saved: Boolean,
@@ -378,13 +571,18 @@ private fun PlayerScreen(
     onPlayerView: (PlayerView) -> Unit,
     onKeepControls: (Boolean) -> Unit,
     onPlay: (Video) -> Unit,
+    onPrevious: () -> Unit,
+    onNext: () -> Unit,
+    onReplay: () -> Unit,
+    onCancelAutoplay: () -> Unit,
     onClose: () -> Unit,
 ) {
+    val more = remember(queue, recommendations) { queue.suggestions(recommendations) }
     val density = LocalDensity.current
     val layoutDirection = LocalLayoutDirection.current
     val bars = WindowInsets.systemBars.union(WindowInsets.displayCutout)
     val showRow = controlsVisible && state == PlayerActivity.UiState.Playing && more.isNotEmpty()
-    var rowOpen by remember { mutableStateOf(false) }
+    var rowOpen by remember(queue) { mutableStateOf(false) }
     LaunchedEffect(showRow) { if (!showRow) rowOpen = false }
 
     // Keep the player's own controls clear of the phone's bars and of the row of videos.
@@ -406,6 +604,8 @@ private fun PlayerScreen(
                 }
             },
             update = { view ->
+                view.useController = state == PlayerActivity.UiState.Playing
+                view.visibility = if (state == PlayerActivity.UiState.Playing || state == PlayerActivity.UiState.Loading) View.VISIBLE else View.INVISIBLE
                 view.findViewById<View>(androidx.media3.ui.R.id.exo_controller)
                     ?.setPadding(padLeft, padTop, padRight, padBottom)
             },
@@ -420,16 +620,31 @@ private fun PlayerScreen(
                 Spacer(Modifier.height(16.dp))
                 Text("Getting your video ready…", color = Color.White, fontSize = 18.sp)
             }
+            is PlayerActivity.UiState.Ended -> EndScreen(
+                queue, state.seconds, more, api, bars, onPlay, onPrevious, onNext, onReplay, onCancelAutoplay, onClose,
+            )
             is PlayerActivity.UiState.Message -> Column(
-                Modifier.fillMaxSize().background(Color(0xF0140F2B)).padding(32.dp),
+                Modifier.fillMaxSize().background(Color(0xFF140F2B)).windowInsetsPadding(bars)
+                    .verticalScroll(rememberScrollState()).padding(16.dp),
                 horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
             ) {
-                Text(state.emoji, fontSize = 64.sp)
-                Spacer(Modifier.height(12.dp))
+                Text(state.emoji, fontSize = 38.sp, color = Sunny)
+                Spacer(Modifier.height(8.dp))
                 Text(state.title, color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
                 Spacer(Modifier.height(6.dp))
-                Text(state.sub, color = Color(0xFFCFC8F0), fontSize = 17.sp, textAlign = TextAlign.Center)
-                Spacer(Modifier.height(24.dp))
+                Text(state.sub, color = Color(0xFFCFC8F0), fontSize = 17.sp, textAlign = TextAlign.Center,
+                    maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Spacer(Modifier.height(16.dp))
+                if (!state.locked) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        QueueButton(false, queue.previous != null, onPrevious)
+                        Button(onClick = onReplay, colors = ButtonDefaults.buttonColors(containerColor = Purple)) {
+                            Text("Try again", fontSize = 16.sp)
+                        }
+                        QueueButton(true, queue.next != null, onNext)
+                    }
+                    Spacer(Modifier.height(8.dp))
+                }
                 Button(onClick = onClose, shape = CircleShape,
                     colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFFC93C), contentColor = Color(0xFF3B2A8C))) {
                     Text("Back to videos", fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp))
@@ -468,6 +683,22 @@ private fun PlayerScreen(
             ) { Icon(painterResource(R.drawable.ic_close), "Close") }
         }
 
+        AnimatedVisibility(
+            visible = controlsVisible && state == PlayerActivity.UiState.Playing && queue.items.size > 1,
+            enter = fadeIn(), exit = fadeOut(),
+            modifier = Modifier.align(Alignment.TopCenter).windowInsetsPadding(bars),
+        ) {
+            Row(
+                Modifier.padding(top = 16.dp).clip(CircleShape).background(Color(0x99000000)),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                QueueButton(false, queue.previous != null, onPrevious)
+                Text("${queue.index + 1} / ${queue.items.size}", color = Color.White,
+                    fontWeight = FontWeight.SemiBold, fontSize = 15.sp, modifier = Modifier.padding(horizontal = 6.dp))
+                QueueButton(true, queue.next != null, onNext)
+            }
+        }
+
         // Save it to the Saved tab: top right, with the other controls.
         AnimatedVisibility(
             visible = controlsVisible && state == PlayerActivity.UiState.Playing,
@@ -495,7 +726,7 @@ private fun PlayerScreen(
         }
 
         // Other videos, peeking up from the bottom.
-        AnimatedVisibility(
+        if (state == PlayerActivity.UiState.Playing) AnimatedVisibility(
             visible = showRow,
             enter = slideInVertically { it } + fadeIn(), exit = slideOutVertically { it } + fadeOut(),
             modifier = Modifier.align(Alignment.BottomCenter),
@@ -513,6 +744,99 @@ private fun PlayerScreen(
 }
 
 @Composable
+private fun EndScreen(
+    queue: VideoQueue,
+    seconds: Int?,
+    more: List<Video>,
+    api: Api,
+    bars: WindowInsets,
+    onPlay: (Video) -> Unit,
+    onPrevious: () -> Unit,
+    onNext: () -> Unit,
+    onReplay: () -> Unit,
+    onCancelAutoplay: () -> Unit,
+    onClose: () -> Unit,
+) {
+    val background = Brush.verticalGradient(listOf(Color(0xFF352471), Color(0xFF140F2B)))
+    BoxWithConstraints(Modifier.fillMaxSize().background(background).windowInsetsPadding(bars)) {
+        val narrow = maxWidth < 520.dp
+        val panel = remember { MutableTransitionState(false).apply { targetState = true } }
+        val headerHeight = if (more.isEmpty()) maxHeight else
+            (maxHeight - ROW_OPEN - 22.dp).coerceAtLeast(if (narrow) 144.dp else 92.dp)
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+            Box(Modifier.fillMaxWidth().heightIn(min = headerHeight).padding(horizontal = 12.dp),
+                contentAlignment = Alignment.Center) {
+                val title: @Composable () -> Unit = {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        FilledIconButton(
+                            onClick = onClose, modifier = Modifier.size(48.dp),
+                            colors = IconButtonDefaults.filledIconButtonColors(
+                                containerColor = Color(0x44000000), contentColor = Color.White),
+                        ) { Icon(painterResource(R.drawable.ic_close), "Back to videos") }
+                        Spacer(Modifier.width(14.dp))
+                        Column {
+                            Text(if (seconds == null) "All done!" else "Up next in $seconds",
+                                color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                            if (seconds != null) {
+                                Text(queue.next?.title.orEmpty(), color = Color(0xFFE4DDFE), fontSize = 15.sp,
+                                    maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                    }
+                }
+                val actions: @Composable () -> Unit = {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        if (seconds == null) QueueButton(false, queue.previous != null, onPrevious)
+                        Button(onClick = if (seconds == null) onReplay else onNext,
+                            colors = ButtonDefaults.buttonColors(containerColor = Sunny, contentColor = PurpleDark)) {
+                            Text(if (seconds == null) "Play again" else "Play now", fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                        }
+                        if (seconds != null) {
+                            TextButton(onClick = onCancelAutoplay) { Text("Stop autoplay", fontSize = 16.sp, color = Color.White) }
+                        } else QueueButton(true, queue.next != null, onNext)
+                    }
+                }
+                if (narrow) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        title()
+                        actions()
+                    }
+                } else {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Box(Modifier.weight(1f)) { title() }
+                        actions()
+                    }
+                }
+            }
+            if (more.isNotEmpty()) {
+                AnimatedVisibility(
+                    visibleState = panel,
+                    enter = slideInVertically(tween(360)) { it } + fadeIn(tween(240)),
+                ) {
+                    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
+                        .background(Color(0xFF211847))) {
+                        Text("More to watch", fontSize = 19.sp, fontWeight = FontWeight.Bold, color = Color.White,
+                            modifier = Modifier.padding(start = 18.dp, top = 10.dp, bottom = 8.dp))
+                        VideoStrip(more, api, onPlay)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun QueueButton(forward: Boolean, enabled: Boolean, onClick: () -> Unit) {
+    IconButton(
+        onClick = onClick, enabled = enabled, modifier = Modifier.size(48.dp),
+        colors = IconButtonDefaults.iconButtonColors(contentColor = Color.White, disabledContentColor = Color.White.copy(alpha = .35f)),
+    ) {
+        Icon(painterResource(if (forward) R.drawable.ic_next else R.drawable.ic_previous),
+            if (forward) "Next video" else "Previous video", Modifier.size(28.dp))
+    }
+}
+
+@Composable
 private fun MoreVideos(
     videos: List<Video>,
     open: Boolean,
@@ -521,7 +845,6 @@ private fun MoreVideos(
     onPlay: (Video) -> Unit,
     bottomInset: WindowInsets,
 ) {
-    val context = LocalContext.current
     val height by animateDpAsState(if (open) ROW_OPEN else ROW_PEEK, label = "row height")
     Box(
         Modifier
@@ -539,33 +862,7 @@ private fun MoreVideos(
             ) {
                 Box(Modifier.size(width = 44.dp, height = 5.dp).clip(CircleShape).background(Color(0xCCFFFFFF)))
             }
-            LazyRow(
-                contentPadding = PaddingValues(horizontal = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                userScrollEnabled = open,
-            ) {
-                items(videos, key = { it.id }) { v ->
-                    Column(
-                        Modifier.width(THUMB_W).clip(RoundedCornerShape(12.dp))
-                            // Closed, a tap anywhere opens the row; open, a tap plays that video.
-                            .clickable { if (open) onPlay(v) else onOpen(true) },
-                    ) {
-                        val saved = remember(v.id) { Library.thumbFile(context, v.id).takeIf { it.exists() } }
-                        AsyncImage(
-                            model = saved ?: api.thumbnail(v.id),
-                            contentDescription = v.title,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.size(THUMB_W, THUMB_H).clip(RoundedCornerShape(12.dp)).background(Color(0xFF2A2546)),
-                        )
-                        Spacer(Modifier.height(6.dp))
-                        Text(
-                            v.title, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
-                            maxLines = 2, overflow = TextOverflow.Ellipsis, lineHeight = 18.sp,
-                            modifier = Modifier.height(TITLE_H),
-                        )
-                    }
-                }
-            }
+            VideoStrip(videos, api, onPlay, enabled = open)
         }
         // Closed: the whole strip is one big "open" button, so small fingers can't miss.
         if (!open) {
@@ -574,6 +871,38 @@ private fun MoreVideos(
                     interactionSource = remember { MutableInteractionSource() }, indication = null,
                 ) { onOpen(true) },
             )
+        }
+    }
+}
+
+@Composable
+private fun VideoStrip(videos: List<Video>, api: Api, onPlay: (Video) -> Unit, enabled: Boolean = true) {
+    val context = LocalContext.current
+    LazyRow(
+        contentPadding = PaddingValues(horizontal = 16.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        userScrollEnabled = enabled,
+    ) {
+        items(videos, key = { it.id }) { v ->
+            Column(
+                Modifier.width(THUMB_W).clip(RoundedCornerShape(12.dp))
+                    .clickable(enabled = enabled) { onPlay(v) },
+            ) {
+                val saved = remember(v.id) { Library.thumbFile(context, v.id).takeIf { it.exists() } }
+                AsyncImage(
+                    imageLoader = api.connection.loader(context),
+                    model = saved ?: api.thumbnail(context, v.id),
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.size(THUMB_W, THUMB_H).clip(RoundedCornerShape(12.dp)).background(Color(0xFF2A2546)),
+                )
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    v.title, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
+                    maxLines = 2, overflow = TextOverflow.Ellipsis, lineHeight = 18.sp,
+                    modifier = Modifier.height(TITLE_H),
+                )
+            }
         }
     }
 }

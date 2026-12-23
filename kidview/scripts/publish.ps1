@@ -70,5 +70,5 @@ if ("$($cfg.upload.method)" -eq 'none') {
     Write-Host "Upload everything in $site to $($cfg.url) (latest.json last)." -ForegroundColor Yellow
 } else {
     Write-Host "KidView $Version is published: $($cfg.url)" -ForegroundColor Green
-    Write-Host "It's live once the site finishes rebuilding (a few minutes). The apps check every few hours; the servers twice a day."
+    Write-Host "It's live once the site finishes rebuilding (a few minutes). The apps check at startup and the servers twice a day."
 }

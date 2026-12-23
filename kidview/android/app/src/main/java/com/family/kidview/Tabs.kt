@@ -149,8 +149,18 @@ fun KidsScreen(vm: KidViewModel) {
     val api = vm.api ?: return
 
     fun open(v: Video) {
+        val list = when (vm.tab) {
+            Tab.Home -> if (vm.offline) vm.onDevice else vm.results ?: (vm.home?.picks.orEmpty() + vm.recommended.flatMap { it.second })
+            Tab.Saved -> if (vm.showHistory) vm.history.orEmpty().map { it.video } else vm.savedVideos.orEmpty()
+            Tab.Offline -> vm.onDevice
+        }
+        val queue = VideoQueue.start(list, v.id) ?: return
         context.startActivity(Intent(context, PlayerActivity::class.java)
-            .putExtra("id", v.id).putExtra("title", v.title).putExtra("channel", v.channel))
+            .putExtra("id", v.id)
+            .putExtra("contentRev", vm.home?.raw?.optString("content_rev"))
+            .putExtra("offline", vm.tab == Tab.Offline || vm.offline)
+            .putStringArrayListExtra("ids", ArrayList(queue.items.map { it.id }))
+            .putStringArrayListExtra("titles", ArrayList(queue.items.map { it.title.take(140) })))
     }
 
     val sides = WindowInsets.systemBars.union(WindowInsets.displayCutout)
@@ -235,6 +245,7 @@ private fun HomeTab(vm: KidViewModel, api: Api, bar: HidingBarState, open: (Vide
             vm.results != null && vm.results!!.isEmpty() -> Centered(top, bar) { BigMessage("🔍", vm.message ?: "Nothing found", "") }
             vm.results != null -> VideoGrid(listOf("Videos for “${vm.searchedFor}”" to vm.results!!), api, open, resultsGrid, top, bar)
             home == null -> Centered(top, bar) { CircularProgressIndicator(color = Purple) }
+            vm.offline && vm.onDevice.isNotEmpty() -> VideoGrid(listOf("Ready offline" to vm.onDevice), api, open, homeGrid, top, bar)
             vm.offline -> Centered(top, bar) { NoInternet(vm, vm.message ?: "") }
             home.picks.isNotEmpty() || vm.recommended.isNotEmpty() -> VideoGrid(
                 (listOf("Picks from your grown-up 💜" to home.picks) + vm.recommended).filter { it.second.isNotEmpty() },

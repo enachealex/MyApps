@@ -413,7 +413,7 @@ def _page(title: str, body: str) -> str:
 
 def add_page(server: str, code: str, code_ok: bool, apk_url: str | None, android: bool) -> str:
     """The page the kid setup QR code opens on a child's phone or tablet."""
-    if not re.fullmatch(r"[A-Za-z0-9.\-:\[\]]{1,100}", server or ""):
+    if not re.fullmatch(r"(?:https://)?[A-Za-z0-9.\-:\[\]]{1,100}(?:#[0-9.]{7,15})?", server or ""):
         server = ""
     if not code_ok or not server:
         return _page("KidView setup code", '<h1>This setup code is out of date</h1>'

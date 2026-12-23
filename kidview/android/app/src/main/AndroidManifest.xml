@@ -17,6 +17,8 @@
     <!-- The home server is on the local network and uses plain http. -->
     <application
         android:allowBackup="false"
+        android:fullBackupContent="false"
+        android:dataExtractionRules="@xml/data_extraction_rules"
         android:icon="@mipmap/ic_launcher"
         android:label="KidView"
         android:supportsRtl="true"

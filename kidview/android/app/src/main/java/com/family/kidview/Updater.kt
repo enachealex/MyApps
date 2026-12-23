@@ -24,7 +24,7 @@ import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.Request
-import org.json.JSONObject
+import com.family.kidview.updates.ReleaseCheck
 import java.io.File
 
 /**
@@ -39,7 +39,6 @@ import java.io.File
 object Updater {
     /** e.g. https://example.com/kidview/ (KIDVIEW_SITE in android/gradle.properties) */
     private val SITE = BuildConfig.UPDATE_SITE
-    private const val CHECK_EVERY_MS = 3 * 60 * 60 * 1000L
     const val ACTION_INSTALL_RESULT = "com.family.kidview.INSTALL_RESULT"
     private const val CLOSING = "Installing… KidView closes for a moment to finish. Open it again in a few seconds."
 
@@ -50,8 +49,6 @@ object Updater {
     val status = mutableStateOf<String?>(null)
     private var waitingForPermission: Release? = null
     private val scope = MainScope()
-
-    private fun prefs(ctx: Context) = ctx.getSharedPreferences("updates", Context.MODE_PRIVATE)
 
     fun currentVersion(ctx: Context): String =
         runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName }.getOrNull() ?: "0"
@@ -67,32 +64,21 @@ object Updater {
         return false
     }
 
-    /** A newer published version, or null. Never shows anything itself, and never throws. */
-    suspend fun check(ctx: Context, force: Boolean = false): Release? = withContext(Dispatchers.IO) {
-        if (SITE.isBlank() || "YOUR-SITE" in SITE) return@withContext null
-        val p = prefs(ctx)
-        val now = System.currentTimeMillis()
+    /** Always read and verify the published manifest on launch. */
+    suspend fun check(ctx: Context): Release? = withContext(Dispatchers.IO) {
         val latestUrl = SITE.trimEnd('/') + "/latest.json"
-        val cached = p.getString("release", null)?.let { runCatching { JSONObject(it) }.getOrNull() }
-        val json = if (!force && cached != null && now - p.getLong("checked", 0) < CHECK_EVERY_MS) cached else {
-            runCatching {
-                val req = Request.Builder().url(latestUrl).header("Cache-Control", "no-cache").build()
-                Api.http.newCall(req).execute().use { if (it.isSuccessful) JSONObject(it.body?.string().orEmpty()) else null }
-            }.getOrNull()?.also { p.edit().putString("release", it.toString()).putLong("checked", now).apply() }
-                ?: return@withContext null
-        }
+        val json = ReleaseCheck.fetch(latestUrl, BuildConfig.RELEASE_KEY)
         val version = json.optString("version")
-        if (version.isEmpty() || !isNewer(version, currentVersion(ctx))) return@withContext null
-        if (!force && p.getString("later", null) == version && now - p.getLong("later_at", 0) < 24 * 3600 * 1000L) return@withContext null
-        val path = json.optString("kids_apk").ifEmpty { return@withContext null }
+        require(version.matches(Regex("""\d+\.\d+\.\d+""")))
+        if (!isNewer(version, currentVersion(ctx))) return@withContext null
+        val path = json.optString("kids_apk")
+        require(path.startsWith("$version/") && path.substringAfter('/').matches(Regex("""[A-Za-z0-9_.-]+\.apk""")))
         val sha = json.optJSONObject("sha256")?.optString(path).orEmpty()
+        require(sha.matches(Regex("[0-9a-fA-F]{64}")))
         // "?h=" + the file's fingerprint: a rebuilt file gets a new link, so no cache can serve an old one.
-        val url = java.net.URL(java.net.URL(latestUrl), path).toString() + (if (sha.isNotEmpty()) "?h=${sha.take(12)}" else "")
+        val url = java.net.URL(java.net.URL(latestUrl), path).toString() + "?h=${sha.take(12)}"
+        require(url.startsWith("https://") && url.startsWith(SITE.trimEnd('/') + "/"))
         Release(version, url, path.substringAfterLast('/'), json.optString("notes"), sha)
-    }
-
-    fun later(ctx: Context, r: Release) {
-        prefs(ctx).edit().putString("later", r.version).putLong("later_at", System.currentTimeMillis()).apply()
     }
 
     /** "Update": downloads and installs [r]. [activity] is the app's screen. Progress goes to [busy]/[status]. */
@@ -136,7 +122,7 @@ object Updater {
                 if (!res.isSuccessful) error("download failed")
                 out.outputStream().use { o -> res.body!!.byteStream().copyTo(o) }
             }
-            if (r.sha256.isNotEmpty() && sha256(out) != r.sha256.lowercase()) { out.delete(); error("damaged download") }
+            if (sha256(out) != r.sha256.lowercase()) { out.delete(); error("damaged download") }
             out
         }.getOrNull() ?: return@withContext "Couldn't download the update. Check the internet connection and try again."
         val error = runCatching { commit(ctx, apk); null }.getOrElse { "Couldn't install the update (${it.message})." }
@@ -160,7 +146,10 @@ object Updater {
             }
             // Android reports back to the app's screen (a confirmation it needs, or an error).
             // Newer Android only delivers that while the app is on screen, and only if the app allows it.
+            val nonce = java.util.UUID.randomUUID().toString()
+            ctx.getSharedPreferences("updates", Context.MODE_PRIVATE).edit().putString("installNonce", nonce).apply()
             val result = Intent(ctx, MainActivity::class.java).setAction(ACTION_INSTALL_RESULT)
+                .putExtra("installNonce", nonce)
                 .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
             val options = if (Build.VERSION.SDK_INT >= 34) ActivityOptions.makeBasic().apply {
                 setPendingIntentCreatorBackgroundActivityStartMode(
@@ -176,7 +165,12 @@ object Updater {
     /** The package installer's answer, delivered to the activity. Returns true if [intent] was one. */
     fun onInstallResult(activity: Activity, intent: Intent?): Boolean {
         if (intent?.action != ACTION_INSTALL_RESULT) return false
-        when (intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)) {
+        val prefs = activity.getSharedPreferences("updates", Context.MODE_PRIVATE)
+        val expected = prefs.getString("installNonce", null) ?: return true
+        if (expected != intent.getStringExtra("installNonce")) return true
+        val result = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)
+        if (result != PackageInstaller.STATUS_PENDING_USER_ACTION) prefs.edit().remove("installNonce").apply()
+        when (result) {
             PackageInstaller.STATUS_PENDING_USER_ACTION -> {
                 val confirm = if (Build.VERSION.SDK_INT >= 33) intent.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java)
                     else @Suppress("DEPRECATION") intent.getParcelableExtra(Intent.EXTRA_INTENT)
@@ -201,19 +195,25 @@ object Updater {
  * Bump [trigger] to check right now (Settings → Check for updates); [onUpToDate] runs if there's nothing new.
  */
 @Composable
-fun UpdatePrompt(trigger: Int = 0, onUpToDate: () -> Unit = {}) {
+fun UpdatePrompt(trigger: Int, onReady: () -> Unit, onError: () -> Unit, onUpToDate: () -> Unit) {
     val ctx = LocalContext.current
     var release by remember { mutableStateOf<Updater.Release?>(null) }
     val busy by Updater.busy
     val status by Updater.status
     LaunchedEffect(trigger) {
-        val r = Updater.check(ctx, force = trigger > 0)
+        val result = runCatching { Updater.check(ctx) }
+        onReady()
+        if (result.isFailure) {
+            if (trigger > 0) onError()
+            return@LaunchedEffect
+        }
+        val r = result.getOrNull()
         if (r != null) { release = r; if (!Updater.busy.value) Updater.status.value = null }
         else if (trigger > 0) onUpToDate()
     }
     val r = release ?: return
     AlertDialog(
-        onDismissRequest = { if (!busy) { Updater.later(ctx, r); release = null } },
+        onDismissRequest = { if (!busy) { release = null } },
         title = { Text("A new version of KidView is ready") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -228,6 +228,6 @@ fun UpdatePrompt(trigger: Int = 0, onUpToDate: () -> Unit = {}) {
                 Text(if (status != null && !busy) "Try again" else "Update")
             }
         },
-        dismissButton = { TextButton(enabled = !busy, onClick = { Updater.later(ctx, r); release = null }) { Text("Later") } },
+        dismissButton = { TextButton(enabled = !busy, onClick = { release = null }) { Text("Later") } },
     )
 }

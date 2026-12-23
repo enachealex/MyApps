@@ -161,7 +161,7 @@ fun RulesTab(vm: ParentViewModel) {
         }
         item { LinkList(vm, "Allowed channels", "Used when \"What can they find?\" is set to Approved.", "allowed_channels", "channel", "Channel link or @handle") { removing = it } }
         item { LinkList(vm, "Blocked channels", "Nothing from these ever shows up.", "blocked_channels", "channel", "Channel link or @handle") { removing = it } }
-        item { LinkList(vm, "Picks", "Shown on the kids' home screen and always allowed.", "approved_videos", "video", "YouTube video link") { removing = it } }
+        item { LinkList(vm, "Picks", "Shown on Home. Video and channel blocks, age restrictions and each child's extra limits still apply.", "approved_videos", "video", "YouTube video link") { removing = it } }
         item { LinkList(vm, "Blocked videos", null, "blocked_videos", "video", "YouTube video link") { removing = it } }
     }
 

@@ -18,9 +18,5 @@ then
         || echo "Couldn't install the update's Python packages; trying anyway."
 fi
 
-# YouTube changes often and yt-dlp keeps up, so get the newest yt-dlp every time KidView starts.
-pip install --no-cache-dir --quiet --disable-pip-version-check --root-user-action=ignore -U "yt-dlp[default]" \
-    || echo "Couldn't update yt-dlp right now; using the installed version."
-
 cd "$APP"
 exec python -u -X utf8 app.py

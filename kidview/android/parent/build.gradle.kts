@@ -17,7 +17,10 @@ android {
     namespace = "com.family.kidview.parent"
     compileSdk = 36
 
+    sourceSets["main"].kotlin.directories.add("../shared")
     defaultConfig {
+        val releaseKey = rootProject.file("../server/release-key.txt").readText().trim()
+        buildConfigField("String", "RELEASE_KEY", "\"$releaseKey\"")
         applicationId = "com.thejumpvault.kidview.parent"
         minSdk = 26
         targetSdk = 36

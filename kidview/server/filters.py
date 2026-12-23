@@ -12,7 +12,7 @@ _LOOKALIKE = str.maketrans({"0": "o", "1": "i", "3": "e", "4": "a", "5": "s", "7
 def normalize(text: str) -> str:
     text = unicodedata.normalize("NFKD", text or "")
     text = "".join(c for c in text if not unicodedata.combining(c)).lower()
-    text = re.sub(r"[^a-z0-9@$!]+", " ", text)
+    text = "".join(c if c.isalnum() or c in "@$!" else " " for c in text)
     return " ".join(text.split())
 
 
@@ -28,7 +28,7 @@ def _pattern(word: str) -> re.Pattern | None:
     body = re.escape(w).replace(r"\ ", " +")
     if len(w.replace(" ", "")) <= 5:
         # Short words only match as whole words (plus plurals), so "kill" doesn't hit "skills".
-        return re.compile(rf"(?<![a-z0-9]){body}(?:s|es)?(?![a-z0-9])")
+        return re.compile(rf"(?<!\w){body}(?:s|es)?(?!\w)")
     # Longer words match anywhere, which also catches hashtags like #skibiditoilet.
     return re.compile(body)
 
@@ -55,19 +55,27 @@ def check_search(query: str, rules: dict) -> str | None:
     return None
 
 
+def reviewed(vid: str, rules: dict) -> bool:
+    return not rules.get("reviewed_only") or vid in _ids(rules["approved_videos"])
+
+
 def check_video(v: dict, rules: dict) -> str | None:
     """Returns None when the video is OK, otherwise a short reason for the parent."""
     vid, cid = v.get("id"), v.get("channel_id")
-    if vid in _ids(rules.get("approved_videos")):
-        return None
+    if not reviewed(vid, rules):
+        return "Not approved for this child"
     if vid in _ids(rules.get("blocked_videos")):
         return "Video is blocked"
     if cid and cid in _ids(rules.get("blocked_channels")):
         return f"Channel is blocked ({v.get('channel')})"
-    if v.get("age_limit", 0) > 0:
+    if (v.get("age_limit") or 0) > 0:
         return "YouTube marks it age-restricted"
     if v.get("live"):
         return "Live streams aren't supported"
+    if vid in _ids(rules.get("approved_videos")):
+        rules = rules.get("pick_limits")
+        if not rules:
+            return None
     if rules.get("mode") == "allowlist" and cid not in _ids(rules.get("allowed_channels")):
         return "Channel isn't on the allowed list"
 

@@ -104,7 +104,7 @@
   <ol class="steps">
     <li><b>Install the server</b><p>Windows: unzip the download and double-click <b>Install KidView</b>. It installs what it needs, starts with Windows, and shows a purple icon by the clock. When Windows asks, allow KidView on private networks.<br>Docker: run the command above.</p></li>
     <li><b>Create your parent account</b><p>On the KidView PC, open <code>http://localhost:8765/admin</code> and add yourself under Home → Parent accounts. With Docker, open <code>http://&lt;server address&gt;:8765/admin</code> from your phone or PC and use the one-time setup code the installer showed.</p></li>
-    <li><b>Set up each kid's device</b><p>On the child's Android phone or tablet, point the Camera at the code on your dashboard under Home → Set up a kid's device. It opens a page that downloads KidView (Android asks once to allow installs from the browser, and Play Protect may ask you to confirm because it's not from the Play Store) and then opens it with your home's details filled in. Name the device and tap Connect.</p></li>
+    <li><b>Set up each kid's device</b><p>On the child's Android phone or tablet, point the Camera at the code on your dashboard under Home → Set up a kid's device. It opens a page that downloads KidView (Android asks once to allow installs from the browser, and Play Protect may ask you to confirm because it's not from the Play Store) and then opens it with your home's details filled in. Name the device and tap Connect. Each pairing code works once and expires after ten minutes. To choose every video yourself, open <b>Kids</b>, select the device and turn on <b>Only videos I approve</b> under <b>Restrictions</b>. Sync the device before taking it offline.</p></li>
     <li><b>Put KidView on your phone</b><p><b>iPhone:</b> point the Camera at the small code under Home → Parent accounts on your dashboard. KidView opens in Safari; tap <b>Share</b>, then <b>Add to Home Screen</b>, and sign in with your name and PIN. It opens full screen like an app.<br><b>Android:</b> install the parent app, tap <b>Scan code</b>, scan the same code, and sign in.</p></li>
     <li><b>Lock the devices down</b><p>KidView only helps if it's the only way to YouTube. With Google Family Link (free), hide the YouTube app, YouTube Kids and web browsers, and require your approval for new apps.</p></li>
   </ol>
@@ -112,11 +112,11 @@
   <h2>Updates</h2>
   <div class="card">
     <ul class="plain">
-      <li>KidView checks for new versions quietly and only asks when there is one. Tap <b>Update</b> or <b>Later</b>. Nothing updates without you.</li>
+      <li>Update your home server first. Install both Android updates over your existing apps to keep pairings and downloads. Both apps check for updates at startup. When an update is available, tap <b>Update</b> or <b>Later</b>.</li>
       <li>The apps download and install the update themselves. The first time, Android asks you to allow installs from KidView, and Google Play Protect may ask you to confirm because KidView isn't from the Play Store.</li>
       <li>For the server, press <b>Update now</b> on the dashboard or in the parent app's Settings. It restarts by itself in about a minute.</li>
       <li>Want to check right away? Use <b>Check for updates</b> in the parent app's Settings, in the kids' app's grown-up setup (long-press the KidView title), or at the bottom of the dashboard.</li>
-      <li>Your settings, activity and saved videos are kept through every update.</li>
+      <li>Updates keep your settings and saved videos. Activity history still expires after seven days.</li>
     </ul>
   </div>
 

@@ -10,7 +10,7 @@ COPY --from=denoland/deno:bin /deno /usr/local/bin/deno
 WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
-COPY *.py admin.html docker-entrypoint.sh ./
+COPY *.py release-key.txt admin.html docker-entrypoint.sh ./
 
 ENV KIDVIEW_DATA=/data \
     KIDVIEW_INSTALL=docker \
@@ -21,6 +21,6 @@ EXPOSE 8765
 VOLUME /data
 
 HEALTHCHECK --interval=60s --timeout=5s --start-period=30s \
-    CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8765/parent/api/status', timeout=4)"
+    CMD python -c "import os,socket; socket.create_connection(('127.0.0.1',int(os.environ['KIDVIEW_PORT'])),timeout=4).close()"
 
 ENTRYPOINT ["sh", "/app/docker-entrypoint.sh"]

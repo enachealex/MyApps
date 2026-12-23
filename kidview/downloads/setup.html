@@ -66,7 +66,7 @@
   const server = p.get('server') || '', code = p.get('code') || '';
   // Only ever offer KidView's own downloads from this site, never a file named in someone's link.
   let apk = /^\d+\.\d+\.\d+\/KidView-\d+\.\d+\.\d+\.apk(\?h=[0-9a-f]{6,64})?$/.test(p.get('apk') || '') ? p.get('apk') : '';
-  const valid = /^[A-Za-z0-9.\-:\[\]]{1,100}$/.test(server) && /^\d{6}$/.test(code);
+  const valid = /^(?:https:\/\/)?[A-Za-z0-9.\-:\[\]]{1,100}$/.test(server) && /^\d{6}$/.test(code);
 
   if (!valid) {
     document.getElementById('missing').hidden = false;

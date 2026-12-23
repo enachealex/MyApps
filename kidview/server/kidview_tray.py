@@ -41,16 +41,6 @@ def _refresh_path() -> None:
         pass
 
 
-def update_ytdlp() -> None:
-    """YouTube changes often; yt-dlp keeps up. Get the newest one at every start."""
-    try:
-        subprocess.run([sys.executable.replace("pythonw.exe", "python.exe"), "-m", "pip", "install", "-q",
-                        "--disable-pip-version-check", "-U", "yt-dlp[default]"],
-                       creationflags=NO_WINDOW, timeout=240, capture_output=True)
-    except Exception:
-        pass
-
-
 def icon_image(size: int = 64):
     from PIL import Image, ImageDraw
     img = Image.new("RGBA", (size, size), (0, 0, 0, 0))
@@ -73,9 +63,10 @@ def start_server():
     import app
     import library
     import recommend
+    app.start_migration()
     library.start()
     recommend.prewarm()
-    server = uvicorn.Server(uvicorn.Config(app.app, host=app.HOST, port=app.PORT, log_level="warning"))
+    server = uvicorn.Server(uvicorn.Config(app.app, **app.server_options()))
     threading.Thread(target=server.run, name="kidview-server", daemon=True).start()
     return app
 
@@ -107,9 +98,8 @@ def main() -> None:
     headless = "--headless" in sys.argv
     _refresh_path()
     first_run = not (Path(os.environ["KIDVIEW_DATA"]) / "settings.json").exists()
-    update_ytdlp()
     app = start_server()
-    dashboard = f"http://localhost:{app.PORT}/admin"
+    dashboard = app.DASHBOARD
 
     import version
     notify = {"fn": print}   # becomes a Windows notification once the tray icon is up
@@ -118,6 +108,8 @@ def main() -> None:
 
     if headless:
         print(f"KidView running at {dashboard}")
+        if code := app.store.setup_code():
+            print(f"First parent setup code: {code}")
         while True:
             time.sleep(3600)
 
@@ -142,6 +134,9 @@ def main() -> None:
 
     icon = pystray.Icon("KidView", icon_image(), "KidView is running", menu=pystray.Menu(
         pystray.MenuItem("Open KidView dashboard", open_dashboard, default=True),
+        pystray.MenuItem("First parent setup code", lambda: icon.notify(
+            app.store.setup_code() or "Parent account already created", "KidView"),
+            visible=lambda _: not app.store.parents()),
         pystray.MenuItem(update_label, do_update, enabled=lambda _i: bool(version.update())),
         pystray.Menu.SEPARATOR,
         pystray.MenuItem("Quit KidView", quit_app),

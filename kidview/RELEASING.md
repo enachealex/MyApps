@@ -41,7 +41,7 @@ Everything happens on your PC and your website.
    .\scripts\publish.ps1 1.1.0
    ```
    This updates `latest.json`, the download page and the Docker installer on your site. From then on:
-   - the apps quietly notice within a few hours and ask "A new version of KidView is ready" with your
+   - the apps check at startup and ask "A new version of KidView is ready" with your
      notes. **Update** downloads and installs it inside the app, and the app closes to finish. (Android asks
      once to allow installs from KidView. Play Protect may ask to scan it, because it's not from the Play Store.)
    - the dashboard and the parent app show "KidView 1.1.0 is ready" with **Update now**. That updates the
@@ -72,3 +72,23 @@ but never the one `latest.json` points to.
 
 Use `major.minor.patch`, and make each release higher than the last. `release.ps1` checks this, and
 raises the Android build number that Android needs to allow the upgrade.
+
+## Signed updates
+
+The release script uses the existing Android keystore via scripts/SignRelease.java. Use a
+JDK 17 or newer from JAVA_HOME or PATH. The public key in server/release-key.txt comes
+from the published Android signing certificate. Both Android builds and the server use
+that public key. The helper refuses a mismatched private key.
+
+The script signs the UTF-8 manifest bytes and includes their Base64 payload and RSA
+SHA-256 signature alongside the original fields for older clients. New clients read
+only verified fields. Always build a fresh signed draft before publishing. The original
+unsigned latest.json cannot trigger an update in the new clients. For testing, use a
+separate certificate and test key, never a production signing key on a test server.
+
+Update the home server before the clients. An older server cannot issue offline permissions.
+For an HTTP to HTTPS upgrade, keep the [migration listener](AUDIT.md#upgrade-existing-http-pairings)
+on the old port until all paired apps have reconnected. Update the apps in place.
+Older clients must be upgraded and synced before relying on the offline time limit.
+A previous signed manifest can stop a rollout. Clients will not install a downgrade.
+Keep a backup of the server data and test recovery before upgrading production installations.

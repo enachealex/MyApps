@@ -90,6 +90,8 @@ def _allowed(videos: list[dict], rules: dict, skip: set[str], limit: int) -> lis
 
 
 def for_device(device_id: str, rules: dict) -> dict:
+    if not rules["search_enabled"]:
+        return {"personal": False, "sections": []}
     stats = store.device_stats(device_id)
     watched = set(stats["watched_ids"])
     if stats["watches_total"] < PERSONAL_AFTER or not (stats["top_channels"] or stats["top_searches"]):

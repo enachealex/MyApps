@@ -50,6 +50,7 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.work.WorkManager
 import coil3.compose.AsyncImage
+import kotlinx.coroutines.withTimeoutOrNull
 import com.journeyapps.barcodescanner.ScanContract
 import com.journeyapps.barcodescanner.ScanOptions
 import kotlinx.coroutines.Job
@@ -72,7 +73,7 @@ fun parsePairLink(text: String?): PairInfo? {
         // The dashboard's kid code: the server's setup page, e.g. http://192.168.1.20:8765/add?code=123456
         (uri.scheme == "http" || uri.scheme == "https") && uri.path == "/add" -> {
             val host = uri.authority?.takeIf { it.isNotBlank() } ?: return null
-            PairInfo(if (uri.scheme == "https") "https://$host" else host, uri.getQueryParameter("code").orEmpty())
+            PairInfo(if (uri.scheme == "https") "https://$host" + (uri.fragment?.let { "#$it" } ?: "") else host, uri.getQueryParameter("code").orEmpty())
         }
         // What that page's Open KidView button (and older codes) use: kidview://pair?server=...&code=...
         uri.scheme == "kidview" && uri.host == "pair" -> {
@@ -146,6 +147,8 @@ class KidViewModel(app: Application) : AndroidViewModel(app) {
     private var savedJob: Job? = null
     var recommended by mutableStateOf<List<Pair<String, List<Video>>>>(emptyList())
     var offline by mutableStateOf(false)
+    var starting by mutableStateOf(true)
+        private set
     private var job: Job? = null
 
     init {
@@ -158,34 +161,85 @@ class KidViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    private fun unpaired() {
+        homeJob?.cancel()
+        savedJob?.cancel()
+        prefs.token = null
+        api = null
+        showSetup = true
+        clearSearch()
+        recommended = emptyList()
+        savedVideos = null
+        history = null
+    }
+
+    private var homeJob: Job? = null
     fun refreshHome() {
         val a = api ?: return
+        if (prefs.token == null) { unpaired(); return }
         val ctx = getApplication<Application>()
         onDevice = Library.saved(ctx)
         if (tab == Tab.Saved) refreshSaved()
-        viewModelScope.launch {
+        homeJob?.cancel()
+        homeJob = viewModelScope.launch {
             try {
-                home = a.home()
+                val h = a.home()
+                if (api !== a) return@launch
+                if (rulesRev != null && rulesRev != h.raw.optString("rules_rev")) {
+                    recommended = emptyList()
+                    clearSearch()
+                    savedVideos = null
+                    history = null
+                }
+                home = h
                 offline = false
-                Watching.save(ctx, home!!.raw)
-                rulesRev = home!!.raw.optString("rules_rev")
-                if (home?.paused == true) results = null
-                if (results == null) message = null
-                // Drop anything that was removed or blocked, then fetch new videos in the background.
-                runCatching { Library.refresh(ctx, a) }
+                Watching.save(ctx, h.raw, a)
                 onDevice = Library.saved(ctx)
-                Library.syncSoon(ctx)
-                // Recommended videos: a funny + educational mix at first, then based on what they watch.
-                runCatching { a.recommended() }.onSuccess { recommended = it }
+                rulesRev = h.raw.optString("rules_rev")
+                if (h.paused || !h.searchEnabled) clearSearch()
+                if (!h.searchEnabled || h.paused) recommended = emptyList()
+                if (results == null) message = null
+                // Recommendations need not wait for offline disk cleanup or downloads.
+                val recJob = if (h.searchEnabled && !h.paused) launch {
+                    try {
+                        val sections = a.recommended()
+                        if (home?.paused == false && home?.searchEnabled == true &&
+                            rulesRev == h.raw.optString("rules_rev") && api === a) recommended = sections
+                    } catch (_: ApiException) { /* Existing Picks still work. */ }
+                } else null
+                launch {
+                    runCatching { Library.refresh(ctx, a) }
+                    if (prefs.token != a.token) { if (api === a) unpaired(); return@launch }
+                    onDevice = Library.saved(ctx)
+                    Library.syncSoon(ctx)
+                }
+                if (starting && !h.paused) {
+                    // Let a slow recommendation request finish in the background when there are no Picks.
+                    if (h.picks.isEmpty()) withTimeoutOrNull(2300) { recJob?.join() }
+                    val first = (h.picks + recommended.flatMap { it.second }).distinctBy { it.id }.take(6)
+                    first.firstOrNull()?.let { video ->
+                        if (onDevice.none { it.id == video.id }) launch { runCatching { a.prepare(video.id, home = true) } }
+                    }
+                    withTimeoutOrNull(650) {
+                        for (video in first) launch {
+                            a.connection.loader(ctx).execute(a.thumbnail(ctx, video.id))
+                        }
+                    }
+                }
+                starting = false
             } catch (e: ApiException) {
                 if (e.code == 401) {
-                    showSetup = true
+                    unpaired()
                 } else {
                     offline = true
+                    clearSearch()
+                    recommended = emptyList()
+                    onDevice = Library.saved(ctx)
                     home = Home(paused = Watching.pausedNow(ctx), searchEnabled = false, picks = emptyList(),
                         backAt = Watching.backAt(ctx))
                     message = e.message
                 }
+                starting = false
             }
         }
     }
@@ -193,26 +247,40 @@ class KidViewModel(app: Application) : AndroidViewModel(app) {
     /** Called every 30 seconds so schedules take effect while the app is open (online or not). */
     fun recheck() {
         val a = api ?: return
+        if (prefs.token == null) { unpaired(); return }
         val ctx = getApplication<Application>()
         viewModelScope.launch {
             try {
                 val h = a.home()
-                Watching.save(ctx, h.raw)
-                if (offline) { offline = false; refreshHome(); return@launch }
-                if (h.paused) results = null
+                if (api !== a) return@launch
+                Watching.save(ctx, h.raw, a)
+                onDevice = Library.saved(ctx)
+                if (offline || (home?.paused == true && !h.paused)) { offline = false; refreshHome(); return@launch }
+                if (h.paused || !h.searchEnabled) clearSearch()
+                if (!h.searchEnabled || h.paused) recommended = emptyList()
+                if (!h.paused && Watching.permitted(ctx).any { id -> onDevice.none { it.id == id } }) Library.syncSoon(ctx)
                 home = h
                 // A grown-up changed the rules: refresh what's on screen so blocked videos disappear.
                 val rev = h.raw.optString("rules_rev")
-                if (rulesRev != null && rev != rulesRev && !h.paused) {
-                    if (results != null && searchedFor.isNotEmpty()) search(searchedFor, quiet = true)
-                    if (savedVideos != null || history != null) refreshSaved()
-                    runCatching { a.recommended() }.onSuccess { recommended = it }
+                if (rulesRev != null && rev != rulesRev) {
+                    savedVideos = null
+                    history = null
                     Library.syncSoon(ctx)
+                    if (results != null && searchedFor.isNotEmpty()) search(searchedFor, quiet = true)
+                    if (tab == Tab.Saved && !h.paused) refreshSaved()
+                    recommended = emptyList()
+                    if (h.searchEnabled && !h.paused) runCatching { a.recommended() }.onSuccess {
+                        if (api === a && home?.raw?.optString("rules_rev") == rev) recommended = it
+                    }
                 }
                 rulesRev = rev
             } catch (e: ApiException) {
-                if (e.code == 401) { showSetup = true; return@launch }
+                if (api !== a) return@launch
+                if (e.code == 401) { unpaired(); return@launch }
                 offline = true
+                clearSearch()
+                recommended = emptyList()
+                onDevice = Library.saved(ctx)
                 home = (home ?: Home(false, false, emptyList()))
                     .copy(paused = Watching.pausedNow(ctx), backAt = Watching.backAt(ctx), searchEnabled = false, picks = emptyList())
                 if (home?.paused == true) results = null
@@ -244,7 +312,7 @@ class KidViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 if (offline) refreshHome()
             } catch (e: ApiException) {
-                if (e.code == 401) showSetup = true
+                if (e.code == 401) unpaired()
                 else { offline = true; message = e.message; home = home ?: Home(Watching.pausedNow(ctx), false, emptyList(), Watching.backAt(ctx)) }
             }
         }
@@ -281,11 +349,19 @@ class KidViewModel(app: Application) : AndroidViewModel(app) {
         val base = Api.normalize(server)
         return try {
             val token = Api(base, null).pair(code.trim(), name.trim())
-            prefs.server = base; prefs.token = token; prefs.deviceName = name.trim()
-            api = Api(base, token)
+            savedJob?.cancel()
+            homeJob?.cancel()
+            clearSearch()
+            val ctx = getApplication<Application>()
+            onDevice = emptyList()
+            prefs.savedIds = emptySet()
+            recommended = emptyList()
+            history = null
+            savedVideos = null
+            prefs.savePairing(base, token, name.trim())
+            api = Api(base, token, ctx)
             Library.schedule(getApplication())
             showSetup = false; home = null; results = null; message = null
-            refreshHome()
             null
         } catch (e: ApiException) {
             e.message
@@ -305,13 +381,16 @@ fun App(vm: KidViewModel = viewModel()) {
     val pending by MainActivity.pendingPair
     LaunchedEffect(pending) { if (pending != null) vm.showSetup = true }
 
-    if (vm.showSetup) {
+    var checked by remember { mutableStateOf(false) }
+    if (!checked || (vm.starting && !vm.showSetup)) {
+        com.family.kidview.updates.StartupScreen(checked)
+    } else if (vm.showSetup) {
         SetupScreen(vm, canCancel = vm.api != null)
     } else {
         KidsScreen(vm)
     }
-    // Silent check; it only shows something when there's a new version (or after "Check for updates").
-    UpdatePrompt(vm.updateCheck) { vm.updateNote = "KidView is up to date." }
+    UpdatePrompt(vm.updateCheck, onReady = { checked = true },
+        onError = { vm.updateNote = "Couldn't verify updates. Try again later." }) { vm.updateNote = "KidView is up to date." }
 }
 
 @Composable
@@ -326,7 +405,8 @@ fun VideoCard(v: Video, api: Api, onClick: () -> Unit) {
     ) {
         Box {
             AsyncImage(
-                model = localThumb ?: api.thumbnail(v.id), contentDescription = null, contentScale = ContentScale.Crop,
+                imageLoader = api.connection.loader(context),
+                model = localThumb ?: api.thumbnail(context, v.id), contentDescription = null, contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f).background(Color(0xFFE9E3FA)),
             )
             v.duration?.let {

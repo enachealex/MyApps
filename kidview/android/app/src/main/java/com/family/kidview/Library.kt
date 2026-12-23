@@ -31,22 +31,27 @@ import java.util.concurrent.TimeUnit
  */
 object Library {
     private val lock = Mutex()
+    private val uploadLock = Mutex()
+    private val refreshLock = Mutex()
 
     private fun dir(ctx: Context) = File(ctx.filesDir, "library").apply { mkdirs() }
     fun videoFile(ctx: Context, id: String) = File(dir(ctx), "$id.mp4")
     fun thumbFile(ctx: Context, id: String) = File(dir(ctx), "$id.jpg")
     private fun manifestFile(ctx: Context) = File(dir(ctx), "manifest.json")
-    private fun watchedFile(ctx: Context) = File(ctx.filesDir, "watched-offline.json")
+    // Never send a previous pairing's offline history to a different household or child.
+    private fun watchedFile(ctx: Context) = File(ctx.filesDir, Prefs(ctx).watchedLog)
 
     /** Saved videos that are fully downloaded, newest first. Works with no connection. */
     fun saved(ctx: Context): List<Video> {
         val f = manifestFile(ctx)
         if (!f.exists()) return emptyList()
         val items = runCatching { JSONObject(f.readText()).getJSONArray("items") }.getOrNull() ?: return emptyList()
+        val permitted = Watching.permitted(ctx)
         return buildList {
             for (i in 0 until items.length()) {
                 val o = items.getJSONObject(i)
                 val id = o.getString("id")
+                if (!isVideoId(id) || id !in permitted) continue
                 if (videoFile(ctx, id).exists()) {
                     add(Video(id, o.optString("title"), o.optString("channel"), if (o.isNull("duration")) null else o.optInt("duration")))
                 }
@@ -56,16 +61,28 @@ object Library {
 
     /** Fetch the server's list, save it, and delete anything that was removed. Quick: no downloads. */
     suspend fun refresh(ctx: Context, api: Api): JSONArray = withContext(Dispatchers.IO) {
-        val manifest = api.library()
-        val items = manifest.getJSONArray("items")
-        Watching.save(ctx, manifest)
-        val keep = buildSet { for (i in 0 until items.length()) add(items.getJSONObject(i).getString("id")) }
-        dir(ctx).listFiles()?.forEach { f ->
-            val id = f.name.substringBefore('.')
-            if (f.name != "manifest.json" && id !in keep) f.delete()
+        refreshLock.withLock {
+            val manifest = try { api.library() } catch (e: ApiException) {
+                if (e.code == 401 && Prefs(ctx).token == api.token) Prefs(ctx).token = null
+                throw e
+            }
+            if (Prefs(ctx).token != api.token) throw ApiException("Pairing changed.", 401)
+            val items = manifest.getJSONArray("items")
+            if (!manifest.has("policy_us") || !Watching.save(ctx, manifest, api)) return@withLock JSONArray()
+            val keep = buildSet { for (i in 0 until items.length()) add(items.getJSONObject(i).getString("id")) }
+            dir(ctx).listFiles()?.forEach { f ->
+                val id = f.name.substringBefore('.')
+                if (f.name != "manifest.json" && id !in keep) f.delete()
+            }
+            val temp = File(dir(ctx), "manifest.tmp")
+            temp.writeText(manifest.toString())
+            if (!temp.renameTo(manifestFile(ctx))) throw IOException("Could not save library")
+            try { api.acknowledge(manifest.getString("rules_rev")) } catch (e: ApiException) {
+                if (e.code == 401 && Prefs(ctx).token == api.token) Prefs(ctx).token = null
+                throw e
+            }
+            items
         }
-        manifestFile(ctx).writeText(manifest.toString())
-        items
     }
 
     /** Full sync: refresh the list, report offline watching, download anything new. */
@@ -73,15 +90,18 @@ object Library {
         val api = Api.from(ctx) ?: return@withLock
         val items = refresh(ctx, api)
         uploadWatched(ctx, api)
+        if (Watching.pausedNow(ctx)) return@withLock
         withContext(Dispatchers.IO) {
             for (i in 0 until items.length()) {
                 val o = items.getJSONObject(i)
                 val id = o.getString("id")
+                if (api.token != Prefs(ctx).token) break
+                if (!isVideoId(id) || id !in Watching.permitted(ctx)) continue
                 val thumb = thumbFile(ctx, id)
-                if (!thumb.exists()) runCatching { download(api.thumbnail(id), null, thumb) }
+                if (!thumb.exists()) runCatching { download(api, "${api.base}/thumb/$id", api.token, thumb) }
                 val video = videoFile(ctx, id)
                 if (!video.exists()) {
-                    download("${api.base}/library/$id", api.token, video)
+                    download(api, "${api.base}/library/$id", api.token, video)
                     val expected = o.optLong("size")
                     if (expected > 0 && video.length() != expected) {
                         video.delete()
@@ -93,14 +113,14 @@ object Library {
     }
 
     /** Downloads to a .part file first, and picks up where it left off if interrupted. */
-    private fun download(url: String, token: String?, dest: File) {
+    private fun download(api: Api, url: String, token: String?, dest: File) {
         val part = File(dest.path + ".part")
         val start = if (part.exists()) part.length() else 0L
         val req = Request.Builder().url(url).apply {
             if (token != null) header("Authorization", "Bearer $token")
             if (start > 0) header("Range", "bytes=$start-")
         }.build()
-        Api.http.newCall(req).execute().use { res ->
+        api.connection.client.newCall(req).execute().use { res ->
             if (res.code == 416 && start > 0) {
                 part.renameTo(dest); return
             }
@@ -122,16 +142,20 @@ object Library {
         f.writeText(arr.toString())
     }
 
-    suspend fun uploadWatched(ctx: Context, api: Api) {
+    suspend fun uploadWatched(ctx: Context, api: Api) = uploadLock.withLock {
         val f = watchedFile(ctx)
-        val arr = synchronized(this) { runCatching { JSONArray(f.readText()) }.getOrNull() } ?: return
-        if (arr.length() == 0) return
-        api.reportWatched(arr)
+        if (api.token != Prefs(ctx).token) return@withLock
+        val arr = synchronized(this) { runCatching { JSONArray(f.readText()) }.getOrNull() } ?: return@withLock
+        if (arr.length() == 0) return@withLock
+        // The server accepts at most 500 events per request. Keep all unacknowledged entries.
+        val batch = JSONArray()
+        for (i in 0 until minOf(arr.length(), 500)) batch.put(arr.get(i))
+        api.reportWatched(batch)
         synchronized(this) {
             // Keep anything recorded while we were uploading.
             val now = runCatching { JSONArray(f.readText()) }.getOrDefault(JSONArray())
             val rest = JSONArray()
-            for (i in arr.length() until now.length()) rest.put(now.get(i))
+            for (i in batch.length() until now.length()) rest.put(now.get(i))
             f.writeText(rest.toString())
         }
     }

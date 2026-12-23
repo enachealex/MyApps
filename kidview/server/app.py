@@ -11,6 +11,8 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import io
+import ipaddress
+import threading
 import json
 import os
 import re
@@ -39,23 +41,80 @@ import youtube
 HERE = Path(__file__).parent
 PORT = int(os.environ.get("KIDVIEW_PORT", "8765"))
 HOST = os.environ.get("KIDVIEW_HOST", "0.0.0.0")
+TLS_CERT = os.environ.get("KIDVIEW_TLS_CERT")
+TLS_KEY = os.environ.get("KIDVIEW_TLS_KEY")
+ORIGIN = os.environ.get("KIDVIEW_HTTPS_ORIGIN", "").rstrip("/")
+if TLS_CERT or TLS_KEY or ORIGIN:
+    if not (TLS_CERT and TLS_KEY and re.fullmatch(r"https://[a-zA-Z0-9.-]+(?::[0-9]{1,5})?", ORIGIN)):
+        raise RuntimeError("Set KIDVIEW_TLS_CERT, KIDVIEW_TLS_KEY and KIDVIEW_HTTPS_ORIGIN together")
+# An optional private LAN route for phones without split DNS. The HTTPS hostname
+# and certificate verification stay the same whichever network reaches the server.
+LAN_IP = os.environ.get("KIDVIEW_LAN_IP", "")
+if LAN_IP:
+    LAN_IP = str(ipaddress.IPv4Address(LAN_IP))
+MIGRATION_PORT = int(os.environ.get("KIDVIEW_MIGRATION_PORT", "0"))
+if MIGRATION_PORT and (not ORIGIN or MIGRATION_PORT == PORT):
+    raise RuntimeError("The migration listener requires HTTPS on a separate port")
+DASHBOARD = (ORIGIN or f"http://localhost:{PORT}") + "/admin"
+
+
+def server_options() -> dict:
+    return dict(host=HOST, port=PORT, log_level="warning", access_log=False, proxy_headers=False,
+                ssl_certfile=TLS_CERT, ssl_keyfile=TLS_KEY)
+
+
 THUMBS = store.DATA / "thumbs"
 THUMBS.mkdir(exist_ok=True)
 CHUNK = 8 * 1024 * 1024  # YouTube slows down big single requests, so fetch in pieces
 
-app = FastAPI(title="KidView", docs_url=None, redoc_url=None)
+app = FastAPI(title="KidView", docs_url=None, redoc_url=None, openapi_url=None)
 http = httpx.AsyncClient(timeout=httpx.Timeout(20.0, read=60.0), follow_redirects=True)
+_prepare_slots = asyncio.Semaphore(2)
+
+
+# A separate legacy listener has no dashboard data, sign-in, pairing or content routes.
+migration = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+
+
+@migration.get("/admin")
+@migration.get("/")
+def move_dashboard():
+    return Response(status_code=307, headers={"Location": DASHBOARD, "Cache-Control": "no-store"})
+
+
+@migration.get("/.well-known/kidview")
+@app.get("/.well-known/kidview")
+def upgrade_address(handle: str, challenge: str):
+    if not all(re.fullmatch("[a-f0-9]{64}", v) for v in (handle, challenge)):
+        raise HTTPException(400)
+    target = (ORIGIN + ("#" + LAN_IP if LAN_IP else "")) if ORIGIN else "local"
+    proof = store.connection_proof(handle, challenge, target)
+    if not proof:
+        raise HTTPException(403, "This pairing is no longer active")
+    return {"target": target, "proof": proof}
+
+
+def start_migration():
+    if MIGRATION_PORT:
+        import uvicorn
+        config = uvicorn.Config(migration, host=HOST, port=MIGRATION_PORT, access_log=False,
+                                proxy_headers=False, log_level="warning")
+        threading.Thread(target=uvicorn.Server(config).run, daemon=True, name="address-upgrade").start()
 
 
 # ---------------------------------------------------------------- access checks
 
 def _is_local(request: Request) -> bool:
-    return (request.client.host if request.client else "") in ("127.0.0.1", "::1", "localhost")
+    # Only the dashboard opened directly on this machine gets passwordless access.
+    loopback = ("127.0.0.1", "::1", "localhost")
+    return bool(request.client and request.client.host in loopback and request.url.hostname in loopback
+                and "forwarded" not in request.headers and "x-forwarded-for" not in request.headers
+                and request.headers.get("sec-fetch-site") in (None, "same-origin", "none"))
 
 
 def _token(request: Request) -> str | None:
     auth = request.headers.get("authorization", "")
-    return auth.removeprefix("Bearer ").strip() if auth.startswith("Bearer ") else request.query_params.get("t")
+    return auth.removeprefix("Bearer ").strip() if auth.startswith("Bearer ") else None
 
 
 def kid(request: Request) -> dict:
@@ -76,7 +135,7 @@ def parent(request: Request) -> str:
     """Allows the dashboard on this computer or a signed-in parent app. Returns who it is, for the log."""
     if p := store.parent_session(_token(request)):
         return p["name"]
-    if _is_local(request):
+    if _is_local(request) and not store.local_login() and _token(request) is None:
         if request.method == "POST" and request.headers.get("x-kidview-admin") != "1":
             raise HTTPException(403, "Missing admin header")
         return "PC dashboard"
@@ -84,8 +143,16 @@ def parent(request: Request) -> str:
 
 
 def anyone(request: Request) -> None:
-    if not (_is_local(request) or store.device(_token(request)) or store.parent_session(_token(request))):
+    token = _token(request)
+    if store.parent_session(token) or (not token and _is_local(request) and not store.local_login()):
+        return
+    if not (dev := store.device(token)):
         raise HTTPException(401)
+    r = store.rules_for(dev["id"])
+    if r["reviewed_only"]:
+        item = next((v for v in r["approved_videos"] if v["id"] == request.path_params["vid"]), None)
+        if not item or filters.check_video(_known(item), r):
+            raise HTTPException(403)
 
 
 def _card(v: dict) -> dict:
@@ -97,13 +164,20 @@ def _watching(r: dict) -> dict:
     now = datetime.now()
     st = schedule.status(r, now)
     periods, until = schedule.off_periods(r, now)
-    return {"paused": not st["on"], "back_at": None if st["on"] else st["until"],
-            "off_periods": periods, "periods_until": until, "rules_rev": rules_rev(r)}
+    # A quality, schedule or autoplay change must not erase the child's queue.
+    content = {k: v for k, v in r.items() if k not in ("autoplay", "max_quality", "activity_days", "schedules", "override")}
+    issued = r["policy_us"] // 1_000_000
+    offline_ids = [i["id"] for i in library.ready_items() if _library_allows(i["id"], r)] if r["offline_hours"] else []
+    return {"policy_us": r["policy_us"], "offline_ids": offline_ids, "reviewed_only": r["reviewed_only"],
+            "offline_until": min(until, issued + r["offline_hours"] * 3600),
+            "paused": not st["on"], "autoplay": r["autoplay"], "back_at": None if st["on"] else st["until"],
+            "off_periods": periods, "periods_until": until, "rules_rev": rules_rev(r), "content_rev": rules_rev(content)}
 
 
 def rules_rev(r: dict) -> str:
     """Changes whenever the rules change, so apps and the dashboard know to refresh what they show."""
-    return hashlib.sha1(json.dumps(r, sort_keys=True, default=str).encode()).hexdigest()[:12]
+    stable = {k: v for k, v in r.items() if k != "policy_us"}
+    return hashlib.sha256(json.dumps(stable, sort_keys=True, default=str).encode()).hexdigest()[:24]
 
 
 def _changed(actor: str, text: str) -> None:
@@ -120,18 +194,31 @@ def root():
 @app.post("/api/pair")
 async def api_pair(request: Request):
     body = await request.json()
-    token = store.pair(str(body.get("code", "")), str(body.get("name", "")))
+    try:
+        token = store.pair(str(body.get("code", "")), str(body.get("name", "")),
+                           request.client.host if request.client else "unknown")
+    except PermissionError as e:
+        raise HTTPException(429, str(e))
     if not token:
         raise HTTPException(403, "That code isn't right. Check the parent dashboard.")
     return {"token": token}
 
 
 @app.get("/api/home")
-def api_home(dev: dict = Depends(kid)):
+def api_home(dev: dict = Depends(kid), playing: str = "", local: bool = False):
     r = store.rules_for(dev["id"])
     w = _watching(r)
+    if playing:
+        if not youtube.is_video_id(playing):
+            raise HTTPException(404)
+        if local:
+            allowed = _library_allows(playing, r)
+        else:
+            info = youtube.cached(playing)
+            allowed = info is not None and not filters.check_video(info, r)
+        return {**w, "allowed": allowed and not w["paused"]}
     return {**w, "search_enabled": r["search_enabled"],
-            "picks": [] if w["paused"] else [_card(v) for v in r["approved_videos"]]}
+            "picks": [] if w["paused"] else [_card(v) for v in _still_allowed(r["approved_videos"], r)]}
 
 
 @app.get("/api/search")
@@ -150,33 +237,74 @@ def api_search(q: str = "", dev: dict = Depends(kid)):
     except Exception as e:  # network trouble, YouTube changes, etc.
         print("search failed:", e)
         raise HTTPException(502, "Search isn't working right now")
+    r = store.rules_for(dev["id"])
+    if not store.paired(dev["id"]) or not schedule.effective(r) or filters.check_search(q, r):
+        return {"blocked": True, "results": []}
     ok = [_card(v) for v in items if not filters.check_video(v, r)]
     store.log("search", dev["name"], device_id=dev["id"], query=q, results=len(ok))
     return {"results": ok[:30]}
 
 
-@app.get("/api/play/{vid}")
-def api_play(vid: str, dev: dict = Depends(kid)):
-    r = store.rules_for(dev["id"])
-    if not schedule.effective(r):
-        return {"allowed": False, "paused": True}
+@app.post("/api/prepare/{vid}")
+async def api_prepare(vid: str, dev: dict = Depends(kid), home: bool = False):
+    """Warm one lookup without opening media, granting access, or recording a watch."""
     if not youtube.is_video_id(vid):
         raise HTTPException(404)
+    r = store.rules_for(dev["id"])
+    if (_prepare_slots.locked() or not filters.reviewed(vid, r) or (not home and not r["autoplay"]) or not schedule.effective(r)
+            or vid in {v["id"] for v in r["blocked_videos"]}):
+        return {"ready": False}
+    async with _prepare_slots:
+        if home:
+            # Only warm the first card already visible on this child's Home screen.
+            picks = _still_allowed(r["approved_videos"], r)
+            if not picks and r["search_enabled"]:
+                sections = (await run_in_threadpool(recommend.for_device, dev["id"], r))["sections"]
+                picks = [v for section in sections for v in section["videos"]]
+            if not picks or picks[0]["id"] != vid:
+                return {"ready": False}
+        try:
+            info = await run_in_threadpool(youtube.video, vid, r["max_quality"])
+        except Exception:
+            return {"ready": False}
+    return {"ready": bool(info["streams"]) and not filters.check_video(info, r)}
+
+
+@app.get("/api/play/{vid}")
+async def api_play(vid: str, request: Request, dev: dict = Depends(kid), automatic: bool = False):
+    r = store.rules_for(dev["id"])
+    if not schedule.effective(r):
+        return {**_watching(r), "allowed": False}
+    if not youtube.is_video_id(vid):
+        raise HTTPException(404)
+    if not filters.reviewed(vid, r) or (automatic and not r["autoplay"]):
+        return {**_watching(r), "allowed": False}
     try:
-        info = youtube.video(vid, r["max_quality"])
+        info = await run_in_threadpool(youtube.video, vid, r["max_quality"])
     except Exception as e:
         print("video lookup failed:", e)
         return {"allowed": False}
+    if info["streams"] and not filters.check_video(info, r):
+        if wait := youtube.seconds_until_ready(info):
+            await asyncio.sleep(min(wait, 60))
+    # A slow lookup or upstream availability delay may span bedtime or a rule change.
+    r = store.rules_for(dev["id"])
+    if await request.is_disconnected() or not store.paired(dev["id"]):
+        raise HTTPException(401)
+    if not schedule.effective(r):
+        return {**_watching(r), "allowed": False}
+    if not filters.reviewed(vid, r) or (automatic and not r["autoplay"]):
+        return {**_watching(r), "allowed": False}
     if reason := filters.check_video(info, r):
         store.log("blocked_watch", dev["name"], device_id=dev["id"], video_id=vid, title=info["title"], channel=info["channel"],
                   channel_id=info["channel_id"], reason=reason)
         return {"allowed": False}
     if not info["streams"]:
         return {"allowed": False}
-    store.log("watch", dev["name"], device_id=dev["id"], video_id=vid, title=info["title"], channel=info["channel"], channel_id=info["channel_id"])
-    if wait := youtube.seconds_until_ready(info):
-        time.sleep(min(wait, 60))
+    await run_in_threadpool(store.log, "watch", dev["name"], device_id=dev["id"], video_id=vid,
+                            title=info["title"], channel=info["channel"], channel_id=info["channel_id"])
     return {
+        **_watching(r),
         "allowed": True,
         "title": info["title"],
         "channel": info["channel"],
@@ -186,10 +314,16 @@ def api_play(vid: str, dev: dict = Depends(kid)):
 
 
 def _parse_range(header: str | None) -> tuple[int, int | None, bool]:
-    m = re.match(r"bytes=(\d+)-(\d*)", header or "")
-    if not m:
+    if not header:
         return 0, None, False
-    return int(m.group(1)), (int(m.group(2)) if m.group(2) else None), True
+    m = re.fullmatch(r"bytes=([0-9]{1,19})-([0-9]{0,19})", header.strip(), re.I)
+    if not m:
+        raise HTTPException(416, "Expected a single byte range")
+    start = int(m.group(1))
+    end = int(m.group(2)) if m.group(2) else None
+    if end is not None and end < start:
+        raise HTTPException(416, "Invalid byte range")
+    return start, end, True
 
 
 async def _open(stream: dict, start: int, end: int | None) -> httpx.Response:
@@ -208,6 +342,8 @@ async def media(vid: str, kind: str, request: Request, dev: dict = Depends(kid))
     if kind not in ("video", "audio", "combined") or not youtube.is_video_id(vid):
         raise HTTPException(404)
     r = store.rules_for(dev["id"])
+    if not filters.reviewed(vid, r) or not schedule.effective(r):
+        raise HTTPException(403)
     start, end, ranged = _parse_range(request.headers.get("range"))
 
     for attempt in (0, 1):
@@ -219,10 +355,15 @@ async def media(vid: str, kind: str, request: Request, dev: dict = Depends(kid))
             raise HTTPException(404)
         if wait := youtube.seconds_until_ready(info):
             await asyncio.sleep(min(wait, 60))
+        r = store.rules_for(dev["id"])
+        if not store.paired(dev["id"]) or not schedule.effective(r) or filters.check_video(info, r):
+            raise HTTPException(403)
         up = await _open(stream, start, end)
         if up.status_code in (200, 206):
             break
         await up.aclose()
+        if up.status_code == 416:
+            raise HTTPException(416, "Range outside the video")
         youtube.forget(vid)  # link probably expired, get a fresh one
     else:
         raise HTTPException(502, "Couldn't reach the video")
@@ -234,6 +375,12 @@ async def media(vid: str, kind: str, request: Request, dev: dict = Depends(kid))
         total = int(up.headers.get("content-length", 0)) or None
     if total is None:
         total = stream.get("size")
+    if total and start >= total:
+        await up.aclose()
+        raise HTTPException(416, headers={"Content-Range": f"bytes */{total}"})
+    if up.status_code == 200 and start != 0:
+        await up.aclose()
+        raise HTTPException(502, "The video host did not honor the seek request")
     last = (min(end, total - 1) if end is not None else total - 1) if total else None
 
     async def body():
@@ -241,14 +388,23 @@ async def media(vid: str, kind: str, request: Request, dev: dict = Depends(kid))
         pos = start
         try:
             while True:
-                async for chunk in up.aiter_bytes(65536):
+                before = pos
+                # Forward the first available bytes immediately, including small MP4 headers.
+                async for chunk in up.aiter_bytes():
+                    if last is not None:
+                        chunk = chunk[:last + 1 - pos]
                     pos += len(chunk)
                     yield chunk
+                    if last is not None and pos > last:
+                        break
                 await up.aclose()
-                if last is None or pos > last:
+                if last is None or pos > last or pos == before:
+                    break
+                current = store.rules_for(dev["id"])
+                if not store.paired(dev["id"]) or not schedule.effective(current) or filters.check_video(info, current):
                     break
                 up = await _open(stream, pos, last)
-                if up.status_code not in (200, 206):
+                if up.status_code != 206:
                     break
         finally:
             await up.aclose()
@@ -265,14 +421,28 @@ async def media(vid: str, kind: str, request: Request, dev: dict = Depends(kid))
 def api_library(dev: dict = Depends(kid)):
     """What each device should have saved for offline watching, plus watching times for offline use."""
     r = store.rules_for(dev["id"])
-    return {**_watching(r), "items": [i for i in library.ready_items() if _device_allows(i["id"], dev["id"])]}
+    w = _watching(r)
+    allowed = set(w["offline_ids"])
+    return {**w, "items": [i for i in library.ready_items() if i["id"] in allowed]}
+
+
+@app.post("/api/library/synced")
+async def api_synced(request: Request, dev: dict = Depends(kid)):
+    revision = (await request.json()).get("rules_rev")
+    if revision != rules_rev(store.rules_for(dev["id"])):
+        raise HTTPException(409, "Refresh the library first")
+    store.note_policy_sync(dev["id"], revision)
+    return {"ok": True}
 
 
 @app.get("/library/{vid}")
 def library_file(vid: str, dev: dict = Depends(kid)):
-    if not youtube.is_video_id(vid) or vid not in {i["id"] for i in library.ready_items()}:
+    if not youtube.is_video_id(vid):
         raise HTTPException(404)
-    return FileResponse(library.path(vid), media_type="video/mp4")
+    r = store.rules_for(dev["id"])
+    if not schedule.effective(r) or not _library_allows(vid, r):
+        raise HTTPException(403)
+    return FileResponse(library.path(vid), media_type="video/mp4", headers={"Cache-Control": "no-store"})
 
 
 @app.post("/api/watched")
@@ -318,6 +488,8 @@ async def api_save(vid: str, request: Request, dev: dict = Depends(kid)):
         store.set_saved(dev["id"], {"id": vid}, False)
         return {"saved": False}
     r = store.rules_for(dev["id"])
+    if not filters.reviewed(vid, r):
+        raise HTTPException(403, "That video can't be saved")
     info = youtube.cached(vid) or library._meta.get(vid)
     if not info:
         try:
@@ -325,7 +497,7 @@ async def api_save(vid: str, request: Request, dev: dict = Depends(kid)):
         except Exception as e:
             print("video lookup failed:", e)
             raise HTTPException(502, "Couldn't save that video right now")
-    if filters.check_video(info, r):
+    if filters.check_video(info, store.rules_for(dev["id"])):
         raise HTTPException(403, "That video can't be saved")
     store.set_saved(dev["id"], info, True)
     return {"saved": True}
@@ -347,23 +519,24 @@ def api_recommended(dev: dict = Depends(kid)):
     r = store.rules_for(dev["id"])
     if not schedule.effective(r):
         return {"personal": False, "sections": []}
-    return recommend.for_device(dev["id"], r)
+    result = recommend.for_device(dev["id"], r)
+    current = store.rules_for(dev["id"])
+    if not store.paired(dev["id"]) or not schedule.effective(current) or rules_rev(current) != rules_rev(r):
+        return {"personal": False, "sections": []}
+    return result
 
 
-def _device_allows(video_id: str, device_id: str) -> bool:
-    """Whether a saved (offline library) video passes this device's own extra restrictions."""
-    lim = store.device_limits(device_id)
-    meta = library._meta.get(video_id) or {}
-    if video_id in {v["id"] for v in lim["blocked_videos"]}:
+def _library_allows(video_id: str, r: dict) -> bool:
+    """One policy for listing, downloading and rechecking an offline video."""
+    if not r.get("offline_hours", 24) or not filters.reviewed(video_id, r):
         return False
-    if meta.get("channel_id") and meta["channel_id"] in {c["id"] for c in lim["blocked_channels"]}:
+    meta = library.ready_metadata(video_id)
+    if not meta:
         return False
-    text = " ".join([meta.get("title", ""), meta.get("channel", ""), meta.get("description", ""), " ".join(meta.get("tags") or [])])
-    if lim["blocked_words"] and filters.find_word(text, lim["blocked_words"]):
+    picked = r.get("reviewed_only") or any(v["id"] == video_id for v in r["library_videos"])
+    if not picked and not any(c["id"] == meta.get("channel_id") for c in r["library_channels"]):
         return False
-    if lim["max_minutes"] and meta.get("duration") and meta["duration"] > lim["max_minutes"] * 60:
-        return False
-    return True
+    return library._allowed(meta, r, picked)
 
 
 @app.get("/thumb/{vid}", dependencies=[Depends(anyone)])
@@ -376,7 +549,7 @@ async def thumb(vid: str):
         if res.status_code != 200:
             raise HTTPException(404)
         path.write_bytes(res.content)
-    return FileResponse(path, media_type="image/jpeg", headers={"Cache-Control": "max-age=604800"})
+    return FileResponse(path, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=604800"})
 
 
 # ---------------------------------------------------------------- parent app sign-in
@@ -432,7 +605,7 @@ def parent_logout(request: Request, p: dict = Depends(signed_in_parent)):
 async def parent_pin(request: Request, p: dict = Depends(signed_in_parent)):
     body = await request.json()
     try:
-        store.change_pin(p["id"], str(body.get("old", "")), str(body.get("new", "")))
+        store.change_pin(p["id"], str(body.get("old", "")), str(body.get("new", "")), _token(request))
     except ValueError as e:
         raise HTTPException(400, str(e))
     _changed(p["name"], "Changed their PIN")
@@ -457,6 +630,8 @@ def _labelled_addresses(seen_as: str = "") -> list[dict]:
     """
     # In Docker the server can't see the host's addresses, so they can be given like
     # KIDVIEW_ADDRESSES="192.168.1.20:8765=Home Wi-Fi, 100.101.102.103:8765=Tailscale"
+    if ORIGIN:
+        return [{"addr": ORIGIN, "label": "Secure connection"}]
     if given := os.environ.get("KIDVIEW_ADDRESSES"):
         return [{"addr": a.split("=", 1)[0].strip(), "label": (a.split("=", 1) + [""])[1].strip()}
                 for a in given.split(",") if a.strip()]
@@ -501,22 +676,25 @@ def add_device_page(request: Request, code: str = ""):
     It sends the phone on to the setup page on the KidView website: Chrome warns about downloads that
     start from a plain-http page like this one, but not from that https page. The home's address and
     family code go after the "#", which browsers never send to the website."""
-    host = request.headers.get("host", "")
-    code_ok = bool(code) and code == store.family_code()
-    if code_ok and version.configured() and re.fullmatch(r"[A-Za-z0-9.\-:\[\]]{1,100}", host):
+    host = ORIGIN or request.headers.get("host", "")
+    try:
+        code_ok = bool(code) and store.valid_family_code(code, request.client.host if request.client else "unknown")
+    except PermissionError as e:
+        raise HTTPException(429, str(e))
+    if code_ok and not ORIGIN and version.configured() and re.fullmatch(r"(?:https://)?[A-Za-z0-9.\-:\[\]]{1,100}", host):
         details = {"server": host, "code": code}
         if apk := version.kids_app_path():
             details["apk"] = apk
         return Response(status_code=302, headers={"Location": f"{version.SITE}setup.html#{urlencode(details)}",
                                                   "Cache-Control": "no-store"})
     page = webapp.add_page(
-        server=request.headers.get("host", ""),
+        server=host + ("#" + LAN_IP if ORIGIN and LAN_IP else ""),
         code=code,
-        code_ok=bool(code) and code == store.family_code(),
+        code_ok=code_ok,
         apk_url=version.kids_app_url(),
         android="android" in request.headers.get("user-agent", "").lower(),
     )
-    return HTMLResponse(page, headers={"Cache-Control": "no-store"})
+    return HTMLResponse(page, headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"})
 
 
 @app.get("/admin/manifest.webmanifest")
@@ -536,7 +714,8 @@ def admin_icon(size: int):
 def admin_page():
     # Open on the server computer itself without signing in; from anywhere else, the page asks
     # for a parent name and PIN before it can load anything.
-    return FileResponse(HERE / "admin.html", headers={"Cache-Control": "no-store"})
+    return FileResponse(HERE / "admin.html", headers={"Cache-Control": "no-store", "X-Frame-Options": "DENY",
+                                                     "Referrer-Policy": "no-referrer", "X-Content-Type-Options": "nosniff"})
 
 
 @app.get("/admin/api/state")
@@ -549,6 +728,10 @@ def admin_state(request: Request, actor: str = Depends(parent)):
         "family_code": store.family_code(),
         "devices": store.devices(),
         "parents": store.parents(),
+        "sessions": store.sessions(_token(request)),
+        "local_login": store.local_login(),
+        "secure": request.url.scheme == "https",
+        "lan_ip": LAN_IP if ORIGIN else "",
         "addresses": _labelled_addresses(request.headers.get("host", "")),
         "js_runtime": bool(shutil.which("deno") or shutil.which("node")),
         "topics": store.TOPICS,
@@ -590,12 +773,15 @@ def pair_link(kind: str, addr: str) -> str:
     """What the QR codes hold. The kids' app reads its link (or opens it from the camera). The parent
     code is the dashboard's own address: a phone's camera opens it, ready to add to the Home Screen,
     and the Android parent app's Scan code reads the server address from it."""
+    base = ORIGIN or (addr if addr.startswith("https://") else f"http://{addr}")
+    if not re.fullmatch(r"https?://[A-Za-z0-9.\-:\[\]]{1,100}", base):
+        raise HTTPException(400, "Invalid address")
     if kind == "parent":
-        return f"http://{addr}/admin"
+        return f"{base}/admin" + ("#" + LAN_IP if ORIGIN and LAN_IP else "")
     # The kid code is a web link to this server's /add page: a child's camera opens it, the page offers
     # the app download, then opens KidView with this server and the family code filled in.
     # (The kids' app's own Scan code reads the server and code straight from it.)
-    return f"http://{addr}/add?" + urlencode({"code": store.family_code()})
+    return f"{base}/add?" + urlencode({"code": store.family_code()}) + ("#" + LAN_IP if ORIGIN and LAN_IP else "")
 
 
 @app.get("/admin/api/pair-qr", dependencies=[Depends(parent)])
@@ -612,6 +798,7 @@ def admin_pair_qr(kind: str = "kid", addr: str = ""):
 
 
 RULE_LABELS = {
+    "autoplay": lambda v: "Autoplay " + ("on" if v else "off"),
     "search_enabled": lambda v: "Turned searching " + ("on" if v else "off"),
     "mode": lambda v: "Switched to " + ("Approved (only allowed channels)" if v == "allowlist" else "Filtered (anything not blocked)"),
     "block_shorts": lambda v: "Shorts " + ("hidden" if v else "allowed"),
@@ -625,6 +812,14 @@ RULE_LABELS = {
 @app.post("/admin/api/rules")
 async def admin_rules(request: Request, actor: str = Depends(parent)):
     changes = {k: v for k, v in (await request.json()).items() if k in RULE_LABELS}
+    if any(type(changes[k]) is not bool for k in ("autoplay", "search_enabled", "block_shorts", "check_descriptions") if k in changes):
+        raise HTTPException(400, "Choose on or off")
+    if "mode" in changes and changes["mode"] not in ("blocklist", "allowlist"):
+        raise HTTPException(400, "Choose Filtered or Approved")
+    if "max_quality" in changes and changes["max_quality"] not in (360, 480, 720, 1080):
+        raise HTTPException(400, "Choose a supported video quality")
+    if "max_minutes" in changes and (type(changes["max_minutes"]) is not int or not 0 <= changes["max_minutes"] <= 600):
+        raise HTTPException(400, "Choose a duration from 0 to 600 minutes")
     if "activity_days" in changes and changes["activity_days"] not in (7, 14, 30, 90):
         raise HTTPException(400, "Choose 7, 14, 30 or 90 days")
     before = store.rules()
@@ -644,6 +839,7 @@ LISTS = {
     "blocked_channels": ("Blocked channel {}", "Unblocked channel {}", "name"),
     "allowed_channels": ("Allowed channel {}", "Removed allowed channel {}", "name"),
     "blocked_videos": ("Blocked video {}", "Unblocked video {}", "title"),
+    "reviewed_videos": ("Personally approved {}", "Withdrew approval for {}", "title"),
     "approved_videos": ("Added to Picks: {}", "Removed from Picks: {}", "title"),
     "library_videos": ("Saved offline: {}", "Removed from offline library: {}", "title"),
     "library_channels": ("Added channel to offline library: {}", "Removed channel from offline library: {}", "name"),
@@ -662,13 +858,25 @@ async def admin_list_add(request: Request, actor: str = Depends(parent)):
     """Adds to a family list, or with "device": id, to just that child's restrictions."""
     body = await request.json()
     key, item, device_id = body.get("key"), body.get("item") or {}, body.get("device")
-    if key not in LISTS or (device_id and key not in store.LIMIT_LISTS):
+    if key not in LISTS or (device_id and key not in store.LIMIT_LISTS) or (key == "reviewed_videos" and not device_id):
         raise HTTPException(400)
+    if key.endswith("_videos") and not youtube.is_video_id(item.get("id")):
+        raise HTTPException(400, "Invalid video ID")
+    if key == "reviewed_videos":
+        try:
+            info = await run_in_threadpool(youtube.video, item["id"], store.rules()["max_quality"])
+        except Exception:
+            raise HTTPException(502, "Could not verify this video. Try again later.")
+        if info.get("id") != item["id"] or info.get("live") or info.get("age_limit"):
+            raise HTTPException(400, "Choose a regular video without an age restriction")
+        item = {k: info.get(k) for k in store.SAVED_FIELDS}
+        item.update(approved_by=actor, approved_at=time.time())
     label = LISTS[key][0].format(item.get(LISTS[key][2]) or item.get("id"))
     try:
         if device_id:
             d = _device_or_404(device_id)
             store.device_list_add(device_id, key, item)
+            library.wake()
             _changed(actor, f"{label} for {d['name']}")
             return {"limits": store.device_limits(device_id)}
         r = store.add_to_list(key, item)
@@ -683,7 +891,7 @@ async def admin_list_add(request: Request, actor: str = Depends(parent)):
 async def admin_list_remove(request: Request, actor: str = Depends(parent)):
     body = await request.json()
     key, item_id, device_id = body.get("key"), str(body.get("id")), body.get("device")
-    if key not in LISTS or (device_id and key not in store.LIMIT_LISTS):
+    if key not in LISTS or (device_id and key not in store.LIMIT_LISTS) or (key == "reviewed_videos" and not device_id):
         raise HTTPException(400)
     source = store.device_limits(device_id)[key] if device_id else store.rules()[key]
     if key == "blocked_words":
@@ -694,6 +902,7 @@ async def admin_list_remove(request: Request, actor: str = Depends(parent)):
     if device_id:
         d = _device_or_404(device_id)
         store.device_list_remove(device_id, key, item_id)
+        library.wake()
         _changed(actor, LISTS[key][1].format(label) + f" for {d['name']}")
         return {"limits": store.device_limits(device_id)}
     r = store.remove_from_list(key, item_id)
@@ -738,14 +947,14 @@ async def admin_watching(request: Request, actor: str = Depends(parent)):
     elif not override and st["has_schedules"]:
         text = "Went back to the schedule"
     _changed(actor, text)
-    return admin_state(actor)
+    return admin_state(request, actor)
 
 
 @app.post("/admin/api/watching/resume")
-def admin_watching_resume(actor: str = Depends(parent)):
+def admin_watching_resume(request: Request, actor: str = Depends(parent)):
     store.update_rules({"override": None})
     _changed(actor, "Went back to the schedule")
-    return admin_state(actor)
+    return admin_state(request, actor)
 
 
 @app.post("/admin/api/schedules/save")
@@ -769,7 +978,7 @@ async def admin_schedule_save(request: Request, actor: str = Depends(parent)):
             text = f"Changed schedule {s['name']}"
     store.update_rules({"schedules": current})
     _changed(actor, text)
-    return admin_state(actor)
+    return admin_state(request, actor)
 
 
 @app.post("/admin/api/schedules/delete")
@@ -780,7 +989,7 @@ async def admin_schedule_delete(request: Request, actor: str = Depends(parent)):
     store.update_rules({"schedules": [x for x in current if x["id"] != sid]})
     if gone:
         _changed(actor, f"Deleted schedule {gone['name']}")
-    return admin_state(actor)
+    return admin_state(request, actor)
 
 
 # ---- library, lookups, preview, activity
@@ -856,6 +1065,7 @@ async def admin_remove_device(request: Request, actor: str = Depends(parent)):
     device_id = str((await request.json()).get("id"))
     d = _device_or_404(device_id)
     store.remove_device(device_id)
+    library.wake()
     _changed(actor, f"Removed device {d['name']}")
     return {"ok": True}
 
@@ -876,6 +1086,9 @@ async def admin_rename_device(request: Request, actor: str = Depends(parent)):
 
 
 LIMIT_LABELS = {
+    "reviewed_only": lambda v: "Personal approvals only" if v else "Resumed family content rules",
+    "offline_hours": lambda v: f"Offline allowance set to {v} hours",
+    "autoplay": lambda v: "Autoplay uses the family setting" if v is None else "Autoplay " + ("on" if v else "off"),
     "watching": lambda v: "Watching " + ("allowed" if v else "turned off"),
     "search_enabled": lambda v: "Searching uses the family setting" if v is None else "Searching " + ("on" if v else "off"),
     "mode": lambda v: "What can they find? uses the family setting" if v is None
@@ -897,7 +1110,9 @@ def admin_device(device_id: str):
         "device": {k: d.get(k) for k in ("id", "name", "added", "last_seen")},
         "watching": schedule.status(r),
         "limits": store.device_limits(device_id),
-        "family": {k: store.rules()[k] for k in ("search_enabled", "mode", "max_minutes", "block_shorts")},
+        "last_sync": d.get("last_sync"),
+        "policy_current": d.get("synced_revision") == rules_rev(r),
+        "family": {k: store.rules()[k] for k in ("search_enabled", "autoplay", "mode", "max_minutes", "block_shorts")},
         "schedules": r["schedules"],
         "stats": stats,
     }
@@ -906,7 +1121,22 @@ def admin_device(device_id: str):
 @app.get("/admin/api/devices/{device_id}/recommended", dependencies=[Depends(parent)])
 def admin_device_recommended(device_id: str):
     _device_or_404(device_id)
-    return recommend.for_device(device_id, store.rules_for(device_id))
+    rules = store.rules_for(device_id)
+    if rules["reviewed_only"]:
+        picks = _still_allowed(rules["approved_videos"], rules)
+        return {"personal": False, "reviewed_only": True, "sections": [
+            {"title": "Personally approved", "videos": [{**_card(v), "channel_id": v.get("channel_id"),
+                "reason": "Approved by " + v.get("approved_by", "a parent")} for v in picks]}]}
+    result = recommend.for_device(device_id, rules)
+    for section in result["sections"]:
+        for v in section["videos"]:
+            if any(i["id"] == v["id"] for i in rules["approved_videos"]):
+                v["reason"] = "Family Pick"
+            elif rules["mode"] == "allowlist":
+                v["reason"] = "Approved channel"
+            else:
+                v["reason"] = "Passed search filters"
+    return result
 
 
 @app.post("/admin/api/devices/{device_id}/limits")
@@ -914,7 +1144,12 @@ async def admin_device_limits(device_id: str, request: Request, actor: str = Dep
     d = _device_or_404(device_id)
     changes = {k: v for k, v in (await request.json()).items() if k in LIMIT_LABELS}
     before = store.device_limits(device_id)
+    if "reviewed_only" in changes and type(changes["reviewed_only"]) is not bool:
+        raise HTTPException(400, "Choose on or off")
+    if "offline_hours" in changes and (type(changes["offline_hours"]) is not int or changes["offline_hours"] not in (0, 1, 6, 24, 72, 168)):
+        raise HTTPException(400, "Choose an offline time")
     after = store.set_device_limits(device_id, changes)
+    library.wake()
     for k in changes:
         if before.get(k) != after.get(k):
             _changed(actor, f"{d['name']}: {LIMIT_LABELS[k](after[k])}")
@@ -926,6 +1161,24 @@ def admin_new_code(actor: str = Depends(parent)):
     code = store.new_family_code()
     _changed(actor, "Made a new family code")
     return {"family_code": code}
+
+
+@app.post("/admin/api/security")
+async def admin_security(request: Request, actor: str = Depends(parent)):
+    required = (await request.json()).get("local_login")
+    if type(required) is not bool or not store.parents():
+        raise HTTPException(400, "Create a parent account first")
+    store.set_local_login(required)
+    _changed(actor, "Required local sign-in" if required else "Allowed local dashboard without login")
+    return {"local_login": required}
+
+
+@app.post("/admin/api/sessions/revoke")
+async def admin_revoke(request: Request, actor: str = Depends(parent)):
+    if not store.revoke_session(str((await request.json()).get("id", ""))):
+        raise HTTPException(404, "Session already ended")
+    _changed(actor, "Signed out a parent device")
+    return {"ok": True}
 
 
 @app.post("/admin/api/parents/add")
@@ -945,7 +1198,10 @@ async def admin_parent_remove(request: Request, actor: str = Depends(parent)):
     name = next((p["name"] for p in store.parents() if p["id"] == pid), None)
     if name is None:
         raise HTTPException(404)
-    store.remove_parent(pid)
+    try:
+        store.remove_parent(pid)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
     _changed(actor, f"Removed parent account {name}")
     return {"parents": store.parents()}
 
@@ -956,18 +1212,20 @@ if __name__ == "__main__":
     if not (shutil.which("deno") or shutil.which("node")):
         print("WARNING: yt-dlp needs Deno or Node.js installed to play YouTube videos.")
     print(f"KidView server on port {PORT}")
-    print(f"  Parent dashboard: http://localhost:{PORT}/admin")
+    print(f"  Parent dashboard: {DASHBOARD}")
     for a in _labelled_addresses():
         print(f"  Server address for the apps: {a['addr']}  ({a['label']})")
     if not _labelled_addresses():
         print("  Open the dashboard from a phone or PC at http://<this server's address>:"
               f"{PORT}/admin and it will show the setup QR code (or set KIDVIEW_ADDRESSES).")
-    print(f"  Family code (kids' devices): {store.family_code()}")
+    if not ORIGIN:
+        print("HTTP is unencrypted. Configure HTTPS before using an untrusted network.")
     if code := store.setup_code():
         print("  No parent accounts yet. Open the dashboard from any device and create one")
         print(f"  with this one-time SETUP CODE: {code}")
     if not library.has_ffmpeg():
         print("NOTE: ffmpeg isn't installed, so saved videos will be 360p. Install ffmpeg for 720p.")
+    start_migration()
     library.start()
     recommend.prewarm()
-    uvicorn.run(app, host=HOST, port=PORT, log_level="warning")
+    uvicorn.run(app, **server_options())
