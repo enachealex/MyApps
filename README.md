@@ -56,16 +56,13 @@ right when serving from the default `enachealex.github.io/MyApps/` URL.
 The co-op pirate game (its project is `Co-op Pirate Game`, next to this repo). It has no folder
 here: its downloads are too big for the site (GitHub refuses files over 100 MB), so they live
 in one GitHub Release of this repo, tag **`broadside-brethren`**, marked as a pre-release.
-The tile's two buttons link straight to its files:
+The tile links to `BroadsideBrethren-Setup.exe` for Windows and `BroadsideBrethren.apk` for Android.
+The desktop updater reads `latest.json` and downloads `BroadsideBrethren-Setup.msi` from the same release.
 
-- `BroadsideBrethren-Windows.zip`: the Windows game folder, zipped
-- `BroadsideBrethren.apk`: the Android app
-
-To put out a new build, upload the new files over the old ones. The links stay the same:
-
-```bash
-gh release upload broadside-brethren BroadsideBrethren-Windows.zip BroadsideBrethren.apk --clobber -R enachealex/MyApps
-```
+For a Windows-only update, follow the game project's release instructions. Verify both signed
+installer downloads against their SHA-256 hashes before replacing `latest.json`. Leave the APK
+in place and set the feed's `android` field to an empty string. Update the tile's compatibility note
+when the platforms run different versions.
 
 Keep it a **pre-release**. Putt Count's download button reads this repo's *latest* release,
 and a pre-release is never the latest.
