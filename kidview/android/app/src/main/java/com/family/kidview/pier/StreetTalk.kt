@@ -229,10 +229,7 @@ internal fun BayGame.atStation(s:Station) {
         Station.PANTRY -> if(level>=3 && life.gardenDay!=life.day)
             errand(Spot(886f,205f),"Lift the greenhouse berries",Stroke.LIFT,Item.APPLE) { life.harvest() }
             else openPack()
-        Station.CLOSET -> {
-            life.hat=(life.hat+1)%4
-            life.notice(listOf("No hat","Trail cap","Chef hat","Woolly hat")[life.hat]+" • Tap to change")
-        }
+        Station.CLOSET -> wardrobe?.invoke() ?: Unit
         else -> Unit
     }
 }

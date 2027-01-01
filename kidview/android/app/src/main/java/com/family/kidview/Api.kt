@@ -1,6 +1,7 @@
 package com.family.kidview
 
 import android.content.Context
+import com.family.kidview.pier.*
 import coil3.network.NetworkHeaders
 import coil3.network.httpHeaders
 import coil3.request.ImageRequest
@@ -128,11 +129,39 @@ class Api(server: String, val token: String?, context: Context? = null) {
         return call(req).optString("token").takeIf { it.isNotBlank() } ?: throw ApiException("Invalid pairing response.")
     }
 
-    internal suspend fun explore(zone:Int,x:Int,y:Int,wave:Boolean):JSONArray {
-        val data=JSONObject().put("zone",zone).put("x",x).put("y",y).put("wave",if(wave) 1 else 0)
-        val request=get("/api/bay").newBuilder()
+    internal suspend fun together(p:PlayPose):TeamFrame {
+        fun bit(value:Boolean)=if(value) 1 else 0
+        val data=JSONObject().put("area",p.area).put("x",p.spot.x.toInt()).put("y",p.spot.y.toInt())
+            .put("face",bit(p.face>0)).put("angle",p.angle).put("moving",bit(p.moving))
+            .put("moss",bit(p.moss)).put("wave",bit(p.wave)).put("ride",p.ride)
+            .put("coat",p.uniform.ordinal).put("look",JSONArray(p.look.parts)).put("relay",bit(p.relay))
+        val request=get("/api/bay/together").newBuilder()
             .post(data.toString().toRequestBody("application/json".toMediaType())).build()
-        return call(request,quick=true).getJSONArray("peers")
+        val response=call(request,quick=true)
+        val me=response.getInt("slot")
+        require(me in aliases.indices)
+        val peers=response.getJSONArray("peers")
+        val players=buildMap {
+            for(i in 0 until peers.length()) {
+                val a=peers.getJSONObject(i)
+                val id=a.getInt("slot")
+                val area=a.getInt("area")
+                if(id !in aliases.indices || id==me || area !in 0 until BUILDING+Room.entries.size) continue
+                val pos=Spot(a.getInt("x").toFloat(),a.getInt("y").toFloat())
+                val parts=a.getJSONArray("look")
+                val outfit=Look(Piece.entries.map { part ->
+                    parts.getInt(part.ordinal).coerceIn(part.choices.indices)
+                })
+                put(id,PlayPose(area,pos,if(a.getInt("face")==0) -1f else 1f,a.getInt("angle"),
+                    a.getInt("moving")==1,a.getInt("moss")==1,a.getInt("wave")==1,a.getInt("ride"),
+                    Coat.entries[a.getInt("coat")],outfit,a.getInt("relay")==1))
+            }
+        }
+        val game=response.optJSONObject("game")?.let {
+            Relay(it.getInt("score"),it.getInt("goal"),it.getInt("count"),it.getBoolean("wait"),
+                it.optJSONArray("light")?.let { point -> Spot(point.getInt(0).toFloat(),point.getInt(1).toFloat()) })
+        }
+        return TeamFrame(me,players,game)
     }
 
     suspend fun home(): Home {

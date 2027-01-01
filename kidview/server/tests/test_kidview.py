@@ -72,6 +72,67 @@ class KidViewTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(app.schedule, "status", return_value={"on": False}):
             self.assertEqual(403, (await visit(other)).status_code)
 
+    async def _join(self, auth, **changes):
+        pose = dict(area=0, x=700, y=600, angle=0, face=1, moving=0, moss=1, ride=0,
+                    wave=0, coat=0, look=[6, 6, 5, 5, 4, 5, 5], relay=0)
+        return await self.client.post("/api/bay/together", headers=auth, json={**pose, **changes})
+
+    async def test_team_requires_pairing_and_excludes_paused_and_detached_devices(self):
+        self.enterContext(patch.object(app, "_play_group", app.bay_team.PlayGroup()))
+        token = store.pair(store.family_code(), "Private name")
+        other = {"Authorization": f"Bearer {token}"}
+        self.assertEqual(401, (await self._join({})).status_code)
+        self.assertEqual(401, (await self._join({"Authorization": "Bearer foreign-device"})).status_code)
+        first = (await self._join(other, wave=1)).json()
+        self.assertEqual([], first["peers"])
+        reply = await self._join(self.auth, area=10, x=5600)
+        peer, = reply.json()["peers"]
+        self.assertEqual(first["slot"], peer["slot"])
+        self.assertEqual(1, peer["wave"])
+        for private in (token, "Private name", self.device, store.device(token)["id"]):
+            self.assertNotIn(private, reply.text)
+        with patch.object(app.schedule, "status", return_value={"on": False}):
+            self.assertEqual(403, (await self._join(other)).status_code)
+        self.assertEqual([], (await self._join(self.auth)).json()["peers"])
+        await self._join(other)
+        store.remove_device(store.device(token)["id"])
+        self.assertEqual([], (await self._join(self.auth)).json()["peers"])
+        self.assertEqual(401, (await self._join(other)).status_code)
+
+    async def test_team_rejects_extra_fields_out_of_bounds_and_non_numeric_clothes(self):
+        self.enterContext(patch.object(app, "_play_group", app.bay_team.PlayGroup()))
+        for changes in (dict(area=32), dict(slot=3), dict(text="hey"), dict(ride=9), dict(face=True),
+                        dict(look=[1]), dict(look=[1,2,3,4,5,6,7]), dict(look=[1,2,3,4,0,1,"hi"]),
+                        dict(area=9, x=14401), dict(area=17, y=1601), dict(area=11, relay=1)):
+            self.assertEqual(400, (await self._join(self.auth, **changes)).status_code, changes)
+        for a in range(32):
+            self.assertEqual(200, (await self._join(self.auth, area=a)).status_code)
+
+    async def test_relay_needs_two_different_players_and_expires_without_visits(self):
+        group = app.bay_team.PlayGroup()
+        self.enterContext(patch.object(app, "_play_group", group))
+        token = store.pair(store.family_code(), "Other tablet")
+        other = {"Authorization": f"Bearer {token}"}
+
+        async def visit(auth, n):
+            x, y = app.bay_team.LIGHTS[n]
+            return (await self._join(auth, relay=1, x=x, y=y)).json()["game"]
+
+        self.assertEqual(0, (await visit(self.auth, 0))["score"])
+        await self._join(other, relay=1)
+        for i in range(6):
+            who = self.auth if i % 2 == 0 else other
+            state = await visit(who, i)
+            self.assertEqual(i+1, state["score"])
+            self.assertTrue(state["wait"])
+            if i < 5:
+                self.assertEqual(i+1, (await visit(who, i+1))["score"])
+        self.assertIsNone((await visit(self.auth, 0))["light"])
+        for key, (seen, peer) in group.players.items():
+            group.players[key] = (seen - 5, peer)
+        self.assertEqual(0, (await visit(self.auth, 0))["score"])
+        self.assertEqual(1, len(group.players))
+
     async def get(self, path):
         return await self.client.get(path, headers=self.auth)
 

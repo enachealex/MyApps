@@ -137,7 +137,7 @@ internal class PierArt(private var canvas: Canvas? = null) {
         star(9, -9, 6, WHITE, 4)
     }
 
-    fun pip(t: Float, stride: Float, moving: Boolean, face: Float, shell: Prop?, hiding: Boolean, crown: Boolean) {
+    fun pip(t: Float, stride: Float, moving: Boolean, face: Float, shell: Prop?, hiding: Boolean, crown: Boolean, look:Look?=null) {
         shadow(41)
         if (shell == Prop.STAR) dot(0, -34, 64 + sin(t * 5) * 5, 0xfff5a2, 100)
         val bob = if (moving) abs(sin(stride)) * 6 else sin(3 * t) * 1.8f
@@ -146,8 +146,8 @@ internal class PierArt(private var canvas: Canvas? = null) {
         at(-5, (if (hiding) -28 else -46) - bob, 1.13f, walk * 7) {
             if (shell == null) {
                 dot(0, 0, 30, 0x663869)
-                dot(0, -1, 27, 0x9464df)
-                dot(-3, -4, 22, 0xc29bff)
+                dot(0, -1, 27, if(look==null || look.bag==0) 0x9464df else bags[look.bag])
+                dot(-3, -4, 22, if(look==null || look.bag==0) 0xc29bff else flaps[look.bag])
                 ring(-2, -2, 15, 5, 0x8050be)
                 dot(-2, -2, 7, 0x8050be)
                 oval(-11, -17, 7, 4, 0xfce5ff)
@@ -160,13 +160,19 @@ internal class PierArt(private var canvas: Canvas? = null) {
         for (s in -1..1 step 2) {
             for (i in 0..2) {
                 val foot = walk * (if (i == 1) -5 else 5)
-                line(s*(28-i*5), -14-bob, s*(37-i*10)+foot, -4+i*2, 8, 0xaf3642)
+                line(s*(28-i*5), -14-bob, s*(37-i*10)+foot, -4+i*2, 8,
+                    if(look!=null && look.legs!=0) trousers[look.legs] else 0xaf3642)
+                if(look!=null && look.shoes>0) oval(s*(37-i*10)+foot,-3+i*2,7,5,sneakers[look.shoes])
             }
         }
         at(0, -22-bob) {
             oval(0, 2, 32, 21, 0xbb3545)
             oval(0, 0, 31, 19, 0xff694b)
-            oval(4, 9, 18, 9, 0xffab6f)
+            if(look!=null && look.top>0) {
+                oval(0,11,28,13,shirts[look.top])
+                star(5,14,7,CREAM)
+            } else oval(4, 9, 18, 9, 0xffab6f)
+            if(look!=null && look.scarf!=1) line(-21,9,21,9,6,scarves[look.scarf])
             for (s in -1..1 step 2) {
                 at(s*36, -4+s*walk*5, angle = s*21f) {
                     dot(0, 1, 14, 0xb73342)
@@ -187,7 +193,9 @@ internal class PierArt(private var canvas: Canvas? = null) {
                 oval(4+s*18, 3, 5, 3, 0xff9687)
             }
             c.drawArc(-3f, -4f, 12f, 8f, 12f, 156f, false, color(INK, 3f))
-            if (crown) at(0, -56, angle = -8f) {
+            if(look!=null) at(4,-15,1.14f) { specs(look.eyes) }
+            if(look!=null && look.hat!=0 && shell==null) at(0,20) { outfit(look.hat,false) }
+            else if (crown) at(0, -56, angle = -8f) {
                 poly(0xe7801c, -18,-13, -8,-6, 0,-18, 8,-6, 18,-13, 14,4, -14,4)
                 poly(GOLD, -15,-10, -8,-3, 0,-15, 8,-3, 15,-10, 12,1, -12,1)
                 dot(0, -3, 4, WHITE)

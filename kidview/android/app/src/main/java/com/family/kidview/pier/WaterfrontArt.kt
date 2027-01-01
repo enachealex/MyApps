@@ -21,7 +21,7 @@ internal fun PierArt.vessel(b: Boat,t: Float,passenger: BayLife?=null) {
     star(59,0,14,CREAM)
     if(passenger!=null) {
         at(-29,20,0.52f,90f) {
-            if(passenger.bay.moss) moss(t) else pip(t,0f,false,1f,null,false,false)
+            if(passenger.bay.moss) moss(t,w=passenger.bay.wild) else pip(t,0f,false,1f,null,false,false,passenger.bay.look)
         }
         passenger.pet?.let { at(-62,14,0.61f,90f) { companion(it,t,passenger.hearts) } }
         passenger.bay.friends.pal?.let { at(-12,34,0.46f,-90f) { person(it.person,t,posed=true) } }

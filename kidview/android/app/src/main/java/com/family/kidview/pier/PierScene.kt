@@ -337,7 +337,7 @@ internal class PierScene(context: Context) : View(context) {
                     if(outdoor==null && wild.zone?.outside==true) landscape.base(this,wild,wild.zone!!)
                     landscape.paint(this,wild)
                 }
-                if(!wild.challenge) wild.objective?.let {
+                if(!wild.challenge && !world.team.playing) wild.objective?.let {
                     val starY=if(wild.jobPos==null) it.y-126 else it.y
                     if(!inFrame(it.x*scale+tx,starY*scale+ty,w,h)) pin(it,null,w,h)
                 }
@@ -358,13 +358,15 @@ internal class PierScene(context: Context) : View(context) {
                     line(x,y,x+18+i%25,y,5,WHITE, 62 + (31*sin(i+game.time*2)).toInt())
                 }
                 c.drawBitmap(island, 0f, 0f, null)
-                drawWorld(game,world.moss) { p -> inFrame(p.x * scale + tx, p.y * scale + ty, w, h) }
+                drawWorld(game,world) { p -> inFrame(p.x * scale + tx, p.y * scale + ty, w, h) }
             }
             if (world.atPier) {
                 if (game.worn != null) pin(PierGame.stage, null, w, h)
                 else for (item in Prop.entries) if (!game.has(item)) pin(game.location(item), item, w, h)
             }
 
+            at(tx,ty,scale) { family(world) }
+            world.team.light?.let { pin(it,null,w,h) }
             world.receipt?.takeIf { world.play==null && world.here.distance(it.position)<225 }?.let { paid ->
                 at(tx,ty,scale) { paid.draw(this) }
             }
@@ -499,8 +501,7 @@ private fun PierArt.drawBay(world: BayGame, hw:Float, hh:Float) = with(world) {
                 at(0,-109,0.93f) { plaque(line ?: "♥ ${n.name}",line!=null,TEAL) }
             }
         } else if(skiing) Unit else if (moss) moss(time,stride,face,moving,field.quiet,crowned = pier.pearlCount == 9,w=wild,heading=heading)
-        else pip(time,stride,moving,face,null,false,pier.pearlCount==9)
-        if(ride==null && !moss && pier.pearlCount<9) outfit(life.hat,false)
+        else pip(time,stride,moving,face,null,false,pier.pearlCount==9,look)
         if(ride==null && !moss && field.interaction==null) field.equipment?.let { at(46*face,-41,0.65f) { tool(it) } }
         if (job==Place.POST) at(-41,-44) {
             box(-21,-16,42,34,5,0x975832)
@@ -519,7 +520,7 @@ private fun PierArt.drawBay(world: BayGame, hw:Float, hh:Float) = with(world) {
     field.interaction?.let { workGesture(it,time) }
 }
 
-private fun PierArt.drawWorld(game: PierGame, useMoss: Boolean, inFrame: (Spot) -> Boolean) = with(game) {
+private fun PierArt.drawWorld(game: PierGame, bay: BayGame, inFrame: (Spot) -> Boolean) = with(game) {
     val t = time
     waypost(quayFerry)
     at(720, 372) {
@@ -584,8 +585,8 @@ private fun PierArt.drawWorld(game: PierGame, useMoss: Boolean, inFrame: (Spot) 
     }
     at(player.x,player.y) {
         if (shield > 0) ring(0,-30,60,4,WHITE,175)
-        if (useMoss) at(0,0,0.78f) { moss(t,stride,facing,walking,hiding,worn,pearlCount == PierGame.pearls.size) }
-        else pip(t,stride,walking,facing,worn,hiding,pearlCount == PierGame.pearls.size)
+        if (bay.moss) at(0,0,0.78f) { moss(t,stride,facing,walking,hiding,worn,pearlCount == PierGame.pearls.size,look=bay.look,waveTime=bay.wild.wave) }
+        else pip(t,stride,walking,facing,worn,hiding,pearlCount == PierGame.pearls.size,bay.look)
     }
     at(ball.x,ball.y) {
         shadow(26-(height/8).toInt())

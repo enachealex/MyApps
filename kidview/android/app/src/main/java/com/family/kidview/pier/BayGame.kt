@@ -91,6 +91,15 @@ internal class BayGame(val pier: PierGame, data: String? = null) {
     val field = Fieldwork(this) { fields[it] }
     val town = Town(this) { fields[it] }
     val wild = Wilderness(this) { fields[it] }
+    var look=Look.load(fields["look"],life.hat)
+        private set
+    var wardrobe:(()->Unit)?=null
+    fun dress(style:Look,uniform:Coat) {
+        look=style
+        life.hat=style.hat.coerceAtMost(3)
+        wild.coat=uniform
+    }
+    val team=FamilyPlay(this)
     val friends get()=town.friends
     var bookmark=number("bookmark",-1)
     var counter: (() -> Unit)?=null
@@ -140,7 +149,7 @@ internal class BayGame(val pier: PierGame, data: String? = null) {
 
     fun snapshot(): String {
         fun Spot.save() = "$x,$y"
-        return listOf("roads=1","cabinTrail=${if(trailDoor) 1 else 0}","bookmark=$bookmark","coins=$coins","level=$level","paint=$paint","evening=${if (evening) 1 else 0}",
+        return listOf("look=${look.save()}","roads=1","cabinTrail=${if(trailDoor) 1 else 0}","bookmark=$bookmark","coins=$coins","level=$level","paint=$paint","evening=${if (evening) 1 else 0}",
             "pip=${if (moss) 0 else 1}","beach=${if (atPier) 1 else 0}","player=${player.save()}",
             "driving=${driving?.name}","selected=${selected.name}","heading=${heading.roundToInt()}",
             "badges=$badges","jobs=$jobs","fish=$fish","best=$bestLap","lap=${(lapTime*1000).toInt()}",
@@ -472,6 +481,9 @@ internal class BayGame(val pier: PierGame, data: String? = null) {
     }
 
     fun tap(p: Spot) {
+        team.light?.takeIf { it.distance(p)<82 && wild.course==null }?.let {
+            stop();wild.walkTo(it);return
+        }
         if(!atPier && life.room==null && wild.course==null && !field.throwing) {
             WorldRoads.crossing(wild.zone,here,p)?.let { trip ->
                 stop()
@@ -602,7 +614,9 @@ internal class BayGame(val pier: PierGame, data: String? = null) {
     }
 
     fun step(dt: Float) {
+        team.advance(dt)
         if (atPier) {
+            wild.wave=max(0f,wild.wave-dt)
             pier.step(dt)
             if(pier.walking && pier.player.x<=140 && abs(pier.player.y-quayFerry.post.y)<47) {
                 ferry(false)

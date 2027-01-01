@@ -74,7 +74,7 @@ internal fun PlayTab(vm: KidViewModel, api: Api) {
     }
 }
 
-private enum class Panel { MENU, PLACE, MOVIE, TOWN, JOBS }
+private enum class Panel { MENU, PLACE, MOVIE, TOWN, JOBS, WARDROBE }
 
 @Composable
 private fun LanternBay(api: Api, active: Boolean, onVideos:()->Unit) {
@@ -96,7 +96,8 @@ private fun LanternBay(api: Api, active: Boolean, onVideos:()->Unit) {
     var hearts by remember { mutableIntStateOf(wild.health) }
     var fullness by remember { mutableIntStateOf(wild.hunger.toInt()/20) }
     var online by remember { mutableStateOf(false) }
-    var crowd by remember { mutableIntStateOf(0) }
+    var teamLabel by remember { mutableStateOf("Connecting…") }
+    val team=bay.team
     var dialogue by remember { mutableStateOf("") }
     var challenge by remember { mutableStateOf(false) }
     val life = bay.life
@@ -157,7 +158,7 @@ private fun LanternBay(api: Api, active: Boolean, onVideos:()->Unit) {
         task=life.goal
         clock=life.clock
         energy=life.energy
-        hint = bay.play?.hint ?: if (bay.atPier) game.hint() else if(challenge || course!=null) wild.hint else bay.hint()
+        hint = bay.play?.hint ?: team.hint ?: if (bay.atPier) game.hint() else if(challenge || course!=null) wild.hint else bay.hint()
         coins = bay.coins
         near = bay.near
         district = bay.district
@@ -192,25 +193,35 @@ private fun LanternBay(api: Api, active: Boolean, onVideos:()->Unit) {
         depart { bay.startRound(place) }
     }
     val audio=remember(bay) { PierSounds(context) }
-    LaunchedEffect(online,active,panel,zone) {
-        val region=zone
-        wild.online=emptyList()
-        if(online && active && panel==null && region!=null) {
-            while(true) {
-                try {
-                    val peers=api.explore(region.ordinal,wild.pos.x.toInt(),wild.pos.y.toInt(),wild.wave>0)
-                    wild.online=List(peers.length()) { i ->
-                        val peer=peers.getJSONObject(i)
-                        Visitor(Spot(peer.getInt("x").toFloat(),peer.getInt("y").toFloat()),peer.getInt("wave")==1)
-                    }
-                    crowd=wild.online.size
-                } catch(e:Exception) {
-                    if(e is kotlinx.coroutines.CancellationException) throw e
-                    crowd=-1
-                    wild.online=emptyList()
-                    delay(2500)
+    LaunchedEffect(online,active,panel) {
+        if(!online || !active) {
+            team.disconnect()
+            if(!online) team.leave()
+            return@LaunchedEffect
+        }
+        if(panel!=null) return@LaunchedEffect
+        team.disconnect()
+        teamLabel="Connecting…"
+        while(true) {
+            try {
+                val frame=api.together(team.pose())
+                team.receive(frame)
+                val count=frame.peers.size
+                teamLabel=when {
+                    count==0 -> "Waiting • ${aliases[frame.slot]}"
+                    else -> "Wave • $count"
                 }
-                delay(340)
+                delay(185)
+            } catch(e:Exception) {
+                if(e is kotlinx.coroutines.CancellationException) throw e
+                team.disconnect()
+                teamLabel=when((e as? ApiException)?.code) {
+                    403 -> "Play paused"
+                    404 -> "Update server"
+                    409 -> "Group full"
+                    else -> "Reconnecting…"
+                }
+                delay(1800)
             }
         }
     }
@@ -223,6 +234,7 @@ private fun LanternBay(api: Api, active: Boolean, onVideos:()->Unit) {
         }
     }
     DisposableEffect(bay) {
+        bay.wardrobe={ show(Panel.WARDROBE) }
         wild.workBoard={ show(Panel.JOBS) }
         wild.playSki={ newRound(Place.RIDGE) }
         bay.cue = { cue ->
@@ -235,6 +247,7 @@ private fun LanternBay(api: Api, active: Boolean, onVideos:()->Unit) {
         onDispose {
             save()
             bay.cue = null
+            bay.wardrobe=null
             bay.arrived = null
             bay.counter = null
             audio.release()
@@ -337,9 +350,9 @@ private fun LanternBay(api: Api, active: Boolean, onVideos:()->Unit) {
                 }
             }
         }
+        if(online && hands==null && !challenge && course==null) FieldButtonAtLeft(teamLabel) { wild.waveHello() }
         if(!beach && !challenge && hands==null && course==null && room==null) Row(Modifier.align(Alignment.TopEnd).padding(end=9.dp,top=62.dp),
             horizontalArrangement=Arrangement.spacedBy(6.dp)) {
-            if(woods && online) FieldButton(if(crowd<0) "Offline" else "Wave • $crowd",true) { wild.waveHello() }
             if(!woods) {
                 FieldButton(if(news) "● Town" else quest ?: "Town",news) { show(Panel.TOWN) }
             }
@@ -417,12 +430,17 @@ private fun LanternBay(api: Api, active: Boolean, onVideos:()->Unit) {
         }
     }
     val open = panel ?: return
+    if(open==Panel.WARDROBE) {
+        DressingRoom(bay) { worn -> if(worn) wild.waveHello();show(null) }
+        return
+    }
     Dialog(onDismissRequest = { show(null) }) {
         Surface(shape = RoundedCornerShape(24.dp), color = Foam) {
             key(open) {
             Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp),
                 horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(9.dp)) {
                 when (open) {
+                    Panel.WARDROBE -> Unit
                     Panel.JOBS -> {
                         Heading("Old Mill jobs")
                         Note("Choose a uniform here or touch a gold badge by a work site. Walk away anytime and follow Work to return.")
@@ -443,12 +461,25 @@ private fun LanternBay(api: Api, active: Boolean, onVideos:()->Unit) {
                     Panel.MENU -> {
                         Heading(if (beach) "Pebble Pier" else "Lantern Bay")
                         DockButton("Back to KidView videos") { save(); onVideos() }
+                        Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                            DockButton("Wardrobe") { show(Panel.WARDROBE) }
+                            DockButton("Resume") { show(null) }
+                        }
+                        Row(verticalAlignment=Alignment.CenterVertically) {
+                            Text("Play together  ",color=Ocean,fontWeight=FontWeight.Bold)
+                            Switch(online,onCheckedChange={ online=it })
+                        }
+                        if(online) {
+                            val me=team.slot
+                            if(me>=0) Note("You’re ${aliases[me]} • ${team.members.size} friends online")
+                            for((id,peer) in team.members)
+                                Note("${aliases[id]} • ${peer.pose.place}"+if(peer.pose.relay) " • Relay" else "")
+                            if(team.playing) DockButton("Leave relay") { depart { team.leave() } }
+                            else DockButton("Join Firefly Relay") { depart { team.join() } }
+                            Note("Join on two or more devices to meet in Cedar Hollow. Take turns running to the glowing firefly. Catch six together!")
+                        }
+                        Note("Only kids paired to this home server can see your game location, outfit and waves. Sharing stops when you leave Play.")
                         if(!beach) {
-                            Row(verticalAlignment=Alignment.CenterVertically) {
-                                Text("Explore together  ",color=Ocean,fontWeight=FontWeight.Bold)
-                                Switch(online,onCheckedChange={ online=it })
-                            }
-                            Note("While exploring the trails, share your in-game position and waves with other paired devices on this home server. Turns off when you leave Play.")
                             Row(horizontalArrangement=Arrangement.spacedBy(6.dp)) {
                                 DockButton("Pack") { openPack() }
                                 DockButton("Jobs") { show(Panel.JOBS) }
@@ -499,6 +530,13 @@ private fun LanternBay(api: Api, active: Boolean, onVideos:()->Unit) {
             }
             }
         }
+    }
+}
+
+@Composable
+private fun BoxScope.FieldButtonAtLeft(label:String,onWave:()->Unit) {
+    Box(Modifier.align(Alignment.TopStart).padding(start=8.dp,top=65.dp)) {
+        FieldButton(label,true,onWave)
     }
 }
 

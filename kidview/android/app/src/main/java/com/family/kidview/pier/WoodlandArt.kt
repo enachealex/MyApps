@@ -4,7 +4,8 @@ import kotlin.math.*
 
 /** Body joints are drawn in local coordinates from the soles upward. */
 internal fun PierArt.moss(t:Float,stride:Float=0f,face:Float=1f,moving:Boolean=false,
-    hiding:Boolean=false,hat:Prop?=null,crowned:Boolean=false,w:Wilderness?=null,heading:Float=0f) {
+    hiding:Boolean=false,hat:Prop?=null,crowned:Boolean=false,w:Wilderness?=null,heading:Float=0f,
+    look:Look=w?.bay?.look ?: Look.basic, disguise:Coat=w?.coat ?: Coat.WILD, waveTime:Float=w?.wave ?: 0f) {
     val fur=0x844529
     val sun=0xb96a37
     val shade=0x522d24
@@ -23,11 +24,12 @@ internal fun PierArt.moss(t:Float,stride:Float=0f,face:Float=1f,moving:Boolean=f
     val working=job?.held==true
     val idle=!moving && !swim && !seated && action==Motion.REST && job==null && sport==null
     val glance=if(idle) sin((t%12f-5).coerceIn(0f,3.14f)) else 0f
-    val wave=if(w!=null && w.wave>0) sin(PI.toFloat()*w.wave*0.5f).coerceAtLeast(0f) else 0f
+    val wave=if(waveTime>0) sin(PI.toFloat()*waveTime*0.5f).coerceAtLeast(0f) else 0f
     val aiming=w?.course?.pull!=null
     val windup=if(aiming) 1f else if(action==Motion.THROW) 1f-(w?.phase ?: 0f) else 0f
     val sprint=moving && !hiding && !balance && !swim && (w?.chase==true || w?.dash==true)
-    val disguise=w?.coat ?: Coat.WILD
+    val top=if(disguise==Coat.WILD) look.top else 0
+    val cloth=if(disguise==Coat.WILD) shirts[top] else disguise.color
     val rear=moving && !bend && !bite && sin(heading*0.01745329f)< -0.58f
     val side=moving && abs(cos(heading*0.01745329f))>0.59f
     val phase=w?.phase ?: 0f
@@ -54,13 +56,21 @@ internal fun PierArt.moss(t:Float,stride:Float=0f,face:Float=1f,moving:Boolean=f
             val kneeX=(x+s*12)*0.5f+raised*11+sneak*12+(if(seated) 13 else 0)
             val kneeY=(footY+hipY)*0.5f-sneak*6-(if(seated) 15 else 0)
             val leg=if(s<0) shade else 0x703822
-            line(s*12,hipY,kneeX,kneeY,11,leg)
-            line(kneeX,kneeY,x,footY-5,8,leg)
-            poly(leg,kneeX-5,kneeY-4,kneeX-8,kneeY+7,kneeX+3,kneeY)
+            val pants=look.legs
+            val shorts=pants==2 || pants==5
+            val tint=trousers[pants]
+            val boot=pants!=0 && !shorts
+            line(s*12,hipY,kneeX,kneeY,if(pants==0) 11 else 18,if(pants==0) leg else tint)
+            line(kneeX,kneeY,x,footY-5,if(boot) 14 else 8,if(boot) tint else leg)
+            if(pants==0) poly(leg,kneeX-5,kneeY-4,kneeX-8,kneeY+7,kneeX+3,kneeY)
+            else line(kneeX-6,kneeY,kneeX+6,kneeY,4,CREAM,if(shorts) 205 else 69)
             at(x,footY,angle=if(hiding) 21f-33*raised else -cycle*9) {
+                if(look.shoes!=0) shoe(look.shoes)
+                else {
                 oval(3,0,16,5,nose)
                 oval(3,-3,15,6,if(s<0) 0xb87850 else skin)
                 if(!rear) for(k in 0..2) oval(9+k*4,-1-k,3,3,0xf4c28b)
+                }
             }
         }
         fun arm(s:Int) {
@@ -98,7 +108,7 @@ internal fun PierArt.moss(t:Float,stride:Float=0f,face:Float=1f,moving:Boolean=f
                 else -> ey+31-abs(step)*11-(if(seated) 23 else 0)
             }
             val base=if(near) fur else shade
-            line(ax,shoulder,ex,ey,10,if(disguise==Coat.WILD) base else disguise.color)
+            line(ax,shoulder,ex,ey,if(top==0) 10 else 15,if(disguise==Coat.WILD && top==0) base else cloth)
             line(ex,ey,hx,hy,8,base)
             poly(base,ex-4,ey-4,ex-7,ey+7,ex+3,ey)
             oval(hx,hy,8,9,if(near) skin else 0xbc794d)
@@ -117,11 +127,11 @@ internal fun PierArt.moss(t:Float,stride:Float=0f,face:Float=1f,moving:Boolean=f
             }
         }
         arm(-1)
-        val cloth=if(disguise==Coat.WILD) fur else disguise.color
         line(0,hipY-7,lean,shoulder+7,51,shade)
         line(0,hipY-10,lean,shoulder+6,48,cloth)
         oval(lean,shoulder+6,28,20,cloth)
-        if(disguise==Coat.WILD) {
+        if(top!=0) shirt(top,lean,shoulder,hipY,rear)
+        else if(disguise==Coat.WILD) {
             for(i in -3..3) {
                 val y=hipY+10-abs(i)*2
                 poly(fur,i*8-6,y-8,i*8+6,y-8,i*8-3,y+12-abs(i))
@@ -134,17 +144,30 @@ internal fun PierArt.moss(t:Float,stride:Float=0f,face:Float=1f,moving:Boolean=f
             if(!rear) star(lean+13,shoulder+14,7,GOLD)
             if(disguise==Coat.RESCUE) line(-25,hipY-8,25,hipY-8,6,0xffe884)
         }
+        if(look.legs>0) {
+            box(-23,hipY,46,17,6,trousers[look.legs])
+            line(-20,hipY,20,hipY,5,INK,119)
+            if(look.legs==4 && !rear) {
+                for(s in listOf(-1,1)) line(lean+s*17,shoulder+3,s*13,hipY-6,8,trousers[4])
+                box(-18,hipY-22,36,24,5,trousers[4])
+                for(s in listOf(-1,1)) dot(s*12,hipY-18,3,GOLD)
+            }
+        }
         val packX=if(rear) lean*0.6f else lean-23
         if(w?.bay?.play !is Backpack) at(packX,shoulder+21,if(rear) 1f else 0.82f) {
             box(-21,-21,42,47,11,0x3c2c24)
-            box(-19,-19,38,42,9,0xcd5b2c)
-            box(-19,-18,38,17,8,0xffab47)
+            box(-19,-19,38,42,9,bags[look.bag])
+            box(-19,-18,38,17,8,flaps[look.bag])
             box(-6,-7,12,13,3,0x27675c)
-            box(-21,-28,42,11,5,0xdfa84e)
+            box(-21,-28,42,11,5,if(look.bag==0) 0xdfa84e else flaps[look.bag])
         }
         at(lean,shoulder-4) {
-            poly(0xb23f29,-7,3,-42,7+step*6,-48,19+step*6,-35,16,-33,25,-2,11)
-            box(-26,-6,53,14,7,0xdf5230)
+            if(look.scarf!=1) {
+                val sc=scarves[look.scarf]
+                poly(sc,-7,3,-42,7+step*6,-48,19+step*6,-35,16,-33,25,-2,11)
+                box(-26,-6,53,14,7,sc)
+                line(-20,-3,17,-3,3,WHITE,82)
+            }
             at(4+glance*4,-25+bob*0.3f+chew*5,angle=if(scared) -10f else 4*sneak+12*reach-9*glance+if(working) 7 else 0) {
                 oval(-2,-5,31,31,shade)
                 oval(-2,-7,30,29,fur)
@@ -182,12 +205,13 @@ internal fun PierArt.moss(t:Float,stride:Float=0f,face:Float=1f,moving:Boolean=f
                         line(-4,14,3,17,2.6,nose)
                         line(3,17,12,if(hiding) 17 else 12,2.6,nose)
                     }
-                    if(disguise==Coat.CLINIC) for(s in listOf(-1,1)) ring(s*10,-5,9,2,nose)
+                    if(look.eyes>0) at(0,-4) { specs(look.eyes) }
+                    else if(disguise==Coat.CLINIC) for(s in listOf(-1,1)) ring(s*10,-5,9,2,nose)
                 }
                 when {
                     hat!=null -> at(0,-53,0.74f) { prop(hat) }
+                    look.hat>0 -> at(0,91,0.94f) { outfit(look.hat,true) }
                     crowned -> poly(GOLD,-23,-29,-26,-48,-10,-38,0,-54,10,-38,25,-47,21,-29)
-                    w!=null && w.bay.life.hat>0 -> at(0,91,0.94f) { outfit(w.bay.life.hat,true) }
                     disguise!=Coat.WILD -> {
                         oval(0,-30,28,17,cloth)
                         box(-33,-30,71,9,4,if(disguise==Coat.RANGER) 0x73472d else 0x412e25)

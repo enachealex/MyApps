@@ -328,12 +328,6 @@ private fun PierArt.scenery(w:Wilderness,z:Zone) {
         dot(p.x,p.y,if(w.owns and 8!=0) 202 else 118,0xffdd87,41)
     }
     run {
-        for(v in w.online) at(v.pos.x,v.pos.y) {
-            ring(0,0,47,5,0x53f3e1)
-            moss(t,face=-1f)
-            box(-34,-101,68,13,5,0x0a9996)
-            at(0,-199) { plaque(if(v.wave) "Hello!" else "Explorer",true) }
-        }
         if(w.bay.driving==null) w.bay.life.pet?.let { at(p.x-96*w.face,p.y+16,0.83f) { companion(it,t,w.bay.life.hearts) } }
         if(w.bay.driving==null) w.bay.friends.pal?.person?.let { at(p.x+105,p.y-5,0.93f) { person(it,t,posed=true) } }
     }
@@ -358,7 +352,7 @@ private fun PierArt.scenery(w:Wilderness,z:Zone) {
             }
             if(game?.sport==Sport.SKI || game?.sport==Sport.SKATE) for(i in listOf(-1,1)) line(i*19-36,2,i*19+36,2,9,INK)
             if(w.bay.moss) moss(t,w.stride,w.face,w.moving,w.bay.field.quiet,w=w,heading=w.heading)
-            else pip(t,w.stride,w.moving,w.face,null,false,false)
+            else pip(t,w.stride,w.moving,w.face,null,false,false,w.bay.look)
             if(w.hidden) at(0,6,1.28f) { fern() }
             if(w.wave>0) at(0,-212) { plaque("Hello!",true) }
         }

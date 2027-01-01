@@ -35,6 +35,7 @@ import recommend
 import schedule
 import store
 import version
+import bay_team
 import webapp
 import youtube
 
@@ -227,6 +228,19 @@ def bay_presence(body: dict, dev: dict = Depends(kid)):
         _explorers[dev["id"]] = (now, body)
         return {"peers": [point for key, (_, point) in _explorers.items()
                           if key != dev["id"] and point["zone"] == body["zone"]][:12]}
+
+
+_play_group = bay_team.PlayGroup()
+
+
+@app.post("/api/bay/together")
+def bay_together(body: dict, dev: dict = Depends(kid)):
+    now = datetime.now()
+
+    def allowed(device_id):
+        return store.paired(device_id) and schedule.status(store.rules_for(device_id), now)["on"]
+
+    return _play_group.exchange(dev["id"], body, allowed)
 
 
 @app.get("/api/home")

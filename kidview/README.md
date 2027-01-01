@@ -135,13 +135,21 @@ every family, who each choose when to install it.
   - The season changes every three days. Tap Holiday square in Old Mill to change it
     early. Look for Halloween treats at Honeyfield and winter presents at Cloud Pass.
     The island has surfing, waterskiing and a dive to Glass Reef. Watch for jellyfish.
-  - **Explore together** is off each time you open Play. Turn it on in Pause on each
-    paired device and travel to the same trail region. Other explorers wear turquoise
-    scarves. Tap **Wave** to say hello. Use the matching KidView server with the
-    `/api/bay` endpoint. Each player keeps their own progress. There is no chat, public
-    lobby or shared inventory. The server keeps the latest area, game coordinates and
-    wave in memory, excludes entries older than four seconds and clears stale entries
-    on the next request. Single-player trails work without this endpoint.
+  - Open **Pause → Wardrobe** to try on hats, tops, bottoms, shoes, glasses,
+    scarves, bags and uniforms. Use the arrows or **Mix it up**, then tap **Wear it**
+    to keep the outfit. **Cancel** leaves the current outfit alone.
+  - **Play together** starts off each time you open Play. Turn it on in **Pause** on
+    each device paired to the same KidView server (1.8.0 or later). Meet in town,
+    on the trails, inside buildings or at the pier. Tap **Wave** to say hello.
+    Each player keeps their own story, clock, belongings and progress.
+  - For a shared game, choose **Join Firefly Relay** on two or more devices.
+    Everyone meets in Cedar Hollow. Run to the light or tap its marker, then let
+    a teammate catch the next one. Catch six together to finish a round.
+  - The server checks pairing and play time and assigns temporary animal nicknames.
+    There is no public lobby or chat. The server holds game positions, outfits,
+    movement, waves and relay state in memory. Players drop out after four seconds
+    without contact. Stale players are cleared on the next request. Solo play
+    works without connecting to the game service.
 - **Lantern Bay town** has fifteen districts. Play as Moss the sasquatch or switch to
   Pip the crab from the pause menu. Tap to walk, tap a car to drive and drag to steer.
   Pick a destination on the **Map** to travel there automatically. Touch the activity name

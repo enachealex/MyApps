@@ -106,8 +106,7 @@ internal fun PierArt.room(l: BayLife) {
     at(o.pos.x,o.pos.y) {
         val bay=l.bay
         if(bay.moss) moss(l.time,o.stride,o.face,o.moving,r==Room.CAMP && bay.field.quiet,w=bay.wild)
-        else pip(l.time,o.stride,o.moving,o.face,null,false,false)
-        if(!bay.moss) outfit(l.hat,false)
+        else pip(l.time,o.stride,o.moving,o.face,null,false,false,bay.look)
         if(r.workplace) bay.field.equipment?.let { at(44,-37,0.62f) { tool(it) } }
     }
     if(l.bay.play!=null) return

@@ -2,7 +2,6 @@ package com.family.kidview.pier
 
 import kotlin.math.*
 
-internal data class Visitor(val pos:Spot,val wave:Boolean)
 
 internal class Wilderness(val bay:BayGame, read:(String)->String?) {
     private val save=read("wild").orEmpty().split(',')
@@ -63,7 +62,6 @@ internal class Wilderness(val bay:BayGame, read:(String)->String?) {
     val swimming get()=bay.driving==null && (zone==Zone.WILDS && vehicle==null && wilds.current.wet(pos) || zone==Zone.REEF || zone==Zone.BAY && pos.y>shore(pos.x) && course==null &&
         !(pos.x in 823f..1069f && pos.y<855))
     fun shore(x:Float)=max(655+73*sin(x/222)+33*cos(x/89),if(x>=1460) 709f else 595f)
-    var online=listOf<Visitor>()
     var wave=0f
     var moving=false
     var face=1f
@@ -196,7 +194,7 @@ internal class Wilderness(val bay:BayGame, read:(String)->String?) {
         if(!crossing) bay.parkOnTrail()
         bay.play=null
         quitCourse(); pauseDuty()
-        vehicle=null; zone=null; online=emptyList()
+        vehicle=null; zone=null
         sitting=false; theft=false; alarm=0f; chase=false
     }
     fun join(z:Zone,here:Spot,ride:Vehicle?) {
@@ -470,10 +468,7 @@ internal class Wilderness(val bay:BayGame, read:(String)->String?) {
             }
             Thing.CHAIR,Thing.SOFA -> { sitting=true; pos=Spot(o.pos.x,o.pos.y+6); notice("Resting") }
             Thing.BUSH -> { pos=o.pos; notice("Under cover!") }
-            Thing.COATS,Thing.DRESS -> {
-                coat=Coat.entries[(coat.ordinal+1)%Coat.entries.size]
-                notice("${coat.title} • Tap again to change")
-            }
+            Thing.COATS,Thing.DRESS -> bay.wardrobe?.invoke() ?: Unit
             Thing.GEAR -> if(owns and 8==0 && buy(8)) { owns=owns or 8; notice("Bedroll and lantern packed!") }
                 else if(owns and 8!=0) notice("Bedroll packed")
             Thing.SLEEP,Thing.NAP,Thing.LODGE -> {
@@ -716,7 +711,7 @@ internal class Wilderness(val bay:BayGame, read:(String)->String?) {
         if(resting && jobPos?.let { pos.distance(it)>161 }==true) resting=false
         trails.advance(this,before,dt)
         if(zone==Zone.WILDS) wilds.arrive()
-        if(zone==Zone.PINES) ranger(dt)
+        if(zone==Zone.PINES && !bay.team.playing) ranger(dt)
         if(grace<=0 && ((zone==Zone.CANAL && story<7 && pos.distance(Thing.LEAK.pos)<60) ||
             (zone==Zone.REEF && pos.distance(Spot(912f,685f))<80))) { hurt(); return }
         if(!steering && target==pos) {
