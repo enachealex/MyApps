@@ -1,17 +1,17 @@
 {
-  "version": "1.8.0",
+  "version": "1.8.1",
   "date": "2027-01-01",
-  "notes": "Try on a whole outfit in Play → Pause → Wardrobe. Turn on Play together on two devices paired to the same home server. Explore Lantern Bay or join Firefly Relay to catch six lights as a team.\n\nMultiplayer needs KidView Server 1.8.0 or later.",
-  "kids_apk": "1.8.0/KidView-1.8.0.apk",
-  "parent_apk": "1.8.0/KidView-Parent-1.8.0.apk",
-  "windows": "1.8.0/KidView-Server-Windows-1.8.0.zip",
-  "server": "1.8.0/kidview-server-1.8.0.tar.gz",
+  "notes": "Parents can pause games, set daily limits and add time in Kids → Game. Update the server and both apps to use these controls.\n\nOpen Play → Pause for Wardrobe and Play together. Swipe from the edge to reveal Android’s hidden buttons.",
+  "kids_apk": "1.8.1/KidView-1.8.1.apk",
+  "parent_apk": "1.8.1/KidView-Parent-1.8.1.apk",
+  "windows": "1.8.1/KidView-Server-Windows-1.8.1.zip",
+  "server": "1.8.1/kidview-server-1.8.1.tar.gz",
   "sha256": {
-    "1.8.0/KidView-1.8.0.apk": "81bf5222d5e4eafeb85ba570cdcd80c25abddd9212abd1cf73358e0b29ace3a6",
-    "1.8.0/KidView-Parent-1.8.0.apk": "63cd8de129f9b15b10ff2b8960f2514698983df0cac2ed96ba3f6b9d776769ee",
-    "1.8.0/KidView-Server-Windows-1.8.0.zip": "3904d554812bfcc4885767209c0dcddd07b080aa45d461393aff1f85ccccc27b",
-    "1.8.0/kidview-server-1.8.0.tar.gz": "d69b1d4c4c529a790b6b8007530542f8bcefc6bacda7f91d61c444e4d2ed746c"
+    "1.8.1/KidView-1.8.1.apk": "f8dc15e6835e151cb1df3bab0c7b15337ad8e080924c51389a124f86f11191a2",
+    "1.8.1/KidView-Parent-1.8.1.apk": "6d88c7c68a82101331840731946dd8be0b99d2bc559175ae31c06e5750f973e2",
+    "1.8.1/KidView-Server-Windows-1.8.1.zip": "5f790d1fbd27ba0ecded4f17ce72d2c0335cc8cff1a50a1eed2e8208d54a02d5",
+    "1.8.1/kidview-server-1.8.1.tar.gz": "52ec4bd6abe4810fa7cea01f7d8d4e56641877acefd024fbfb8eb039afdc5e23"
   },
-  "signed": "ew0KICAidmVyc2lvbiI6ICIxLjguMCIsDQogICJkYXRlIjogIjIwMjctMDEtMDEiLA0KICAibm90ZXMiOiAiVHJ5IG9uIGEgd2hvbGUgb3V0Zml0IGluIFBsYXkg4oaSIFBhdXNlIOKGkiBXYXJkcm9iZS4gVHVybiBvbiBQbGF5IHRvZ2V0aGVyIG9uIHR3byBkZXZpY2VzIHBhaXJlZCB0byB0aGUgc2FtZSBob21lIHNlcnZlci4gRXhwbG9yZSBMYW50ZXJuIEJheSBvciBqb2luIEZpcmVmbHkgUmVsYXkgdG8gY2F0Y2ggc2l4IGxpZ2h0cyBhcyBhIHRlYW0uXG5cbk11bHRpcGxheWVyIG5lZWRzIEtpZFZpZXcgU2VydmVyIDEuOC4wIG9yIGxhdGVyLiIsDQogICJraWRzX2FwayI6ICIxLjguMC9LaWRWaWV3LTEuOC4wLmFwayIsDQogICJwYXJlbnRfYXBrIjogIjEuOC4wL0tpZFZpZXctUGFyZW50LTEuOC4wLmFwayIsDQogICJ3aW5kb3dzIjogIjEuOC4wL0tpZFZpZXctU2VydmVyLVdpbmRvd3MtMS44LjAuemlwIiwNCiAgInNlcnZlciI6ICIxLjguMC9raWR2aWV3LXNlcnZlci0xLjguMC50YXIuZ3oiLA0KICAic2hhMjU2Ijogew0KICAgICIxLjguMC9LaWRWaWV3LTEuOC4wLmFwayI6ICI4MWJmNTIyMmQ1ZTRlYWZlYjg1YmE1NzBjZGNkODBjMjVhYmRkZDkyMTJhYmQxY2Y3MzM1OGUwYjI5YWNlM2E2IiwNCiAgICAiMS44LjAvS2lkVmlldy1QYXJlbnQtMS44LjAuYXBrIjogIjYzY2Q4ZGUxMjlmOWIxNWIxMGZmMmI4OTYwZjI1MTQ2OTg5ODNkZjBjYWMyZWQ5NmJhM2Y2YjlkNzc2NzY5ZWUiLA0KICAgICIxLjguMC9LaWRWaWV3LVNlcnZlci1XaW5kb3dzLTEuOC4wLnppcCI6ICIzOTA0ZDU1NDgxMmJmY2M0ODg1NzY3MjA5YzBkY2RkZDA3YjA4MGFhNDVkNDYxMzkzYWZmMWY4NWNjY2NjMjdiIiwNCiAgICAiMS44LjAva2lkdmlldy1zZXJ2ZXItMS44LjAudGFyLmd6IjogImQ2OWIxZDRjNGM1MjlhNzkwYjZiODAwNzUzMDU0MmY4YmNlZmM2YmFjZGE3ZjkxZDYxYzQ0NGU0ZDJlZDc0NmMiDQogIH0NCn0=",
-  "signature": "enJZ1X8DTAyv1qUU4mTAHohEVfEt+8J9ZeRDCLLZ4iZBwCizuUsUWRt5WOe2w99zmfB2QtyUWU1hIXdhT/lEoa6WX0CAlMcK1PTjiK40rVo+k8yQ5PKQMBCsduHhx+dBRk2v7th4k3O8VfuhTMo/Gz7JjkVxrcKDVSLuWyKYNaqI5LaxGrjzPCaZRX9/e8JgdjShcOSAhr94XN8T5X/aI08JuCJKyz7T61DwzMuZJlEAwxLobUXRJlc8ajbxFu8uApSw9PeK1D4XUcF+FgNEV3hX5MtbMx5aNMz1uQpBcfmS4Fmvz5YxTMChod5FspjTLL5wuFOhjc32ihOK2VMwQ7lGc5JcCC6dJ4S0B/tT7tlXY8llwS+/Wt3MHeT3Z1Qky7H7koBmE60Jqybc5HiH6pBuXrXkpQuuBR2BPGsT2c/SOd4jyJ065S2e1JqNrhf01neL2dxhrcV7rrx40bzJOM4WrYyKEgi3unyyuXnJlClM+ZsPJP7UZ70DilC0QqkvAt7EEOMJjaSU1/PXi0k9OxvbEysZ6LJ/9CG2TVyqEumdbTBnCUNC7lRLaSm7mW6LsVZSC9lECDnHe9mZjdkbOFO4bLrucs6285rNKP5yXSCm7Ht3Cu1065gVS2erB0grU3sfmIRYgq7Ur+jtjaVVBpf8HzQ67lFExFZvf9v2yYI="
+  "signed": "ew0KICAidmVyc2lvbiI6ICIxLjguMSIsDQogICJkYXRlIjogIjIwMjctMDEtMDEiLA0KICAibm90ZXMiOiAiUGFyZW50cyBjYW4gcGF1c2UgZ2FtZXMsIHNldCBkYWlseSBsaW1pdHMgYW5kIGFkZCB0aW1lIGluIEtpZHMg4oaSIEdhbWUuIFVwZGF0ZSB0aGUgc2VydmVyIGFuZCBib3RoIGFwcHMgdG8gdXNlIHRoZXNlIGNvbnRyb2xzLlxuXG5PcGVuIFBsYXkg4oaSIFBhdXNlIGZvciBXYXJkcm9iZSBhbmQgUGxheSB0b2dldGhlci4gU3dpcGUgZnJvbSB0aGUgZWRnZSB0byByZXZlYWwgQW5kcm9pZOKAmXMgaGlkZGVuIGJ1dHRvbnMuIiwNCiAgImtpZHNfYXBrIjogIjEuOC4xL0tpZFZpZXctMS44LjEuYXBrIiwNCiAgInBhcmVudF9hcGsiOiAiMS44LjEvS2lkVmlldy1QYXJlbnQtMS44LjEuYXBrIiwNCiAgIndpbmRvd3MiOiAiMS44LjEvS2lkVmlldy1TZXJ2ZXItV2luZG93cy0xLjguMS56aXAiLA0KICAic2VydmVyIjogIjEuOC4xL2tpZHZpZXctc2VydmVyLTEuOC4xLnRhci5neiIsDQogICJzaGEyNTYiOiB7DQogICAgIjEuOC4xL0tpZFZpZXctMS44LjEuYXBrIjogImY4ZGMxNWU2ODM1ZTE1MWNiMWRmM2JhYjBjN2IxNTMzN2FkOGUwODA5MjRjNTEzODlhMTI0Zjg2ZjExMTkxYTIiLA0KICAgICIxLjguMS9LaWRWaWV3LVBhcmVudC0xLjguMS5hcGsiOiAiNmQ4OGM3YzY4YTgyMTAxMzMxODQwNzMxOTQ2ZGQ4YmUwYjk5ZDJiYzU1OTE3NWFlMzFjMDZlNTc1MGY5NzNlMiIsDQogICAgIjEuOC4xL0tpZFZpZXctU2VydmVyLVdpbmRvd3MtMS44LjEuemlwIjogIjVmNzkwZDFmYmQyN2JhMGVjZGVkNGYxN2NlNzJkMmMwMzM1Y2M4Y2ZmMWE1MGExZWVkMmU4MjA4ZDU0YTAyZDUiLA0KICAgICIxLjguMS9raWR2aWV3LXNlcnZlci0xLjguMS50YXIuZ3oiOiAiNTJlYzRiZDZhYmU0ODEwZmE3Y2VhMDFmN2Q4ZDRlNTY2NDE4NzdhY2VmZDAyNGZiZmI4ZWIwMzlhZmRjNWUyMyINCiAgfQ0KfQ==",
+  "signature": "J+fFKyE9XtXB5dNxR08h5MkImHiprFGE3uKELumg4qGR6c1J/oDmcv6ylf3rdGuM/+KgGHMoiHBjua8yR9til9zOx78Goq1szSLK+JtNJycnLvwZXv1/zLZu5B24nRUz/uCPwQ5liSqxv3Ng3zkKBtoznAPFAzMlpz9eqnEN8YVqWrdtsowXcDc2xXjwS0eXxn9AMHKA0P/0+x5AZe2KLam590WhPQvTKDvEgeZiAB2NERxYaSmJmDdQFztgdkjEp0HshG9jBVTccN67kKMOZpc9iMsdnk2p5EJLxZ55XQZuVCK7XbvHiTygh+MVIZcJGJ2pQhu9ePcwlVqh433tqPKJ/zqK0sfoy4huqSm8ciOcOgWeNUJd7vxlkf8/u422nL8Knh8cIDH3gP9zSYr23EMxTUl5BlUnm2+ORDMrV1vFnXinhI74Y1OJPFKDSWRbeO/op8G80v19K8QLTsA5iWaFApWW5N7/HLg0wB6K42A09vTxl7TLgq2ttTnK1DzRTtB04D5qxGba+8RsdbYyAhQO8keS5wWhIvcCwrYSN0vcwDxxSLvMeepRCPaLXW29T/Dqgpe48P6DK9U7eajuFbKmAFBf8c5ZDz75R6/3X/dTpqW7L1CI9DfE+1DnMwwjY8wj8gYwFFaWt712saCb1NoMFCg80Fq284CrSSzHlg0="
 }
