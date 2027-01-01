@@ -20,7 +20,7 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-VERSION = "1.8.0"
+VERSION = "1.8.1"
 SITE = "https://myapps.thejumpvault.com/kidview/"   # set from scripts/site.json by scripts/release.ps1
 LATEST = SITE + "latest.json"
 

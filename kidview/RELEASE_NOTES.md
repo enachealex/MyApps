@@ -3,6 +3,12 @@
 Add a section at the top for each release, headed `## <version>`. When you release, that
 section becomes the release notes families see before they choose to update.
 
+## 1.8.1
+
+Parents can pause games, set daily limits and add time in Kids → Game. Update the server and both apps to use these controls.
+
+Open Play → Pause for Wardrobe and Play together. Swipe from the edge to reveal Android’s hidden buttons.
+
 ## 1.8.0
 
 Try on a whole outfit in Play → Pause → Wardrobe. Turn on Play together on two devices paired to the same home server. Explore Lantern Bay or join Firefly Relay to catch six lights as a team.

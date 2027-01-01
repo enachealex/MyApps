@@ -1,0 +1,17 @@
+{
+  "version": "1.8.1",
+  "date": "2027-01-01",
+  "notes": "Parents can pause games, set daily limits and add time in Kids → Game. Update the server and both apps to use these controls.\n\nOpen Play → Pause for Wardrobe and Play together. Swipe from the edge to reveal Android’s hidden buttons.",
+  "kids_apk": "1.8.1/KidView-1.8.1.apk",
+  "parent_apk": "1.8.1/KidView-Parent-1.8.1.apk",
+  "windows": "1.8.1/KidView-Server-Windows-1.8.1.zip",
+  "server": "1.8.1/kidview-server-1.8.1.tar.gz",
+  "sha256": {
+    "1.8.1/KidView-1.8.1.apk": "f8dc15e6835e151cb1df3bab0c7b15337ad8e080924c51389a124f86f11191a2",
+    "1.8.1/KidView-Parent-1.8.1.apk": "6d88c7c68a82101331840731946dd8be0b99d2bc559175ae31c06e5750f973e2",
+    "1.8.1/KidView-Server-Windows-1.8.1.zip": "5f790d1fbd27ba0ecded4f17ce72d2c0335cc8cff1a50a1eed2e8208d54a02d5",
+    "1.8.1/kidview-server-1.8.1.tar.gz": "52ec4bd6abe4810fa7cea01f7d8d4e56641877acefd024fbfb8eb039afdc5e23"
+  },
+  "signed": "ew0KICAidmVyc2lvbiI6ICIxLjguMSIsDQogICJkYXRlIjogIjIwMjctMDEtMDEiLA0KICAibm90ZXMiOiAiUGFyZW50cyBjYW4gcGF1c2UgZ2FtZXMsIHNldCBkYWlseSBsaW1pdHMgYW5kIGFkZCB0aW1lIGluIEtpZHMg4oaSIEdhbWUuIFVwZGF0ZSB0aGUgc2VydmVyIGFuZCBib3RoIGFwcHMgdG8gdXNlIHRoZXNlIGNvbnRyb2xzLlxuXG5PcGVuIFBsYXkg4oaSIFBhdXNlIGZvciBXYXJkcm9iZSBhbmQgUGxheSB0b2dldGhlci4gU3dpcGUgZnJvbSB0aGUgZWRnZSB0byByZXZlYWwgQW5kcm9pZOKAmXMgaGlkZGVuIGJ1dHRvbnMuIiwNCiAgImtpZHNfYXBrIjogIjEuOC4xL0tpZFZpZXctMS44LjEuYXBrIiwNCiAgInBhcmVudF9hcGsiOiAiMS44LjEvS2lkVmlldy1QYXJlbnQtMS44LjEuYXBrIiwNCiAgIndpbmRvd3MiOiAiMS44LjEvS2lkVmlldy1TZXJ2ZXItV2luZG93cy0xLjguMS56aXAiLA0KICAic2VydmVyIjogIjEuOC4xL2tpZHZpZXctc2VydmVyLTEuOC4xLnRhci5neiIsDQogICJzaGEyNTYiOiB7DQogICAgIjEuOC4xL0tpZFZpZXctMS44LjEuYXBrIjogImY4ZGMxNWU2ODM1ZTE1MWNiMWRmM2JhYjBjN2IxNTMzN2FkOGUwODA5MjRjNTEzODlhMTI0Zjg2ZjExMTkxYTIiLA0KICAgICIxLjguMS9LaWRWaWV3LVBhcmVudC0xLjguMS5hcGsiOiAiNmQ4OGM3YzY4YTgyMTAxMzMxODQwNzMxOTQ2ZGQ4YmUwYjk5ZDJiYzU1OTE3NWFlMzFjMDZlNTc1MGY5NzNlMiIsDQogICAgIjEuOC4xL0tpZFZpZXctU2VydmVyLVdpbmRvd3MtMS44LjEuemlwIjogIjVmNzkwZDFmYmQyN2JhMGVjZGVkNGYxN2NlNzJkMmMwMzM1Y2M4Y2ZmMWE1MGExZWVkMmU4MjA4ZDU0YTAyZDUiLA0KICAgICIxLjguMS9raWR2aWV3LXNlcnZlci0xLjguMS50YXIuZ3oiOiAiNTJlYzRiZDZhYmU0ODEwZmE3Y2VhMDFmN2Q4ZDRlNTY2NDE4NzdhY2VmZDAyNGZiZmI4ZWIwMzlhZmRjNWUyMyINCiAgfQ0KfQ==",
+  "signature": "J+fFKyE9XtXB5dNxR08h5MkImHiprFGE3uKELumg4qGR6c1J/oDmcv6ylf3rdGuM/+KgGHMoiHBjua8yR9til9zOx78Goq1szSLK+JtNJycnLvwZXv1/zLZu5B24nRUz/uCPwQ5liSqxv3Ng3zkKBtoznAPFAzMlpz9eqnEN8YVqWrdtsowXcDc2xXjwS0eXxn9AMHKA0P/0+x5AZe2KLam590WhPQvTKDvEgeZiAB2NERxYaSmJmDdQFztgdkjEp0HshG9jBVTccN67kKMOZpc9iMsdnk2p5EJLxZ55XQZuVCK7XbvHiTygh+MVIZcJGJ2pQhu9ePcwlVqh433tqPKJ/zqK0sfoy4huqSm8ciOcOgWeNUJd7vxlkf8/u422nL8Knh8cIDH3gP9zSYr23EMxTUl5BlUnm2+ORDMrV1vFnXinhI74Y1OJPFKDSWRbeO/op8G80v19K8QLTsA5iWaFApWW5N7/HLg0wB6K42A09vTxl7TLgq2ttTnK1DzRTtB04D5qxGba+8RsdbYyAhQO8keS5wWhIvcCwrYSN0vcwDxxSLvMeepRCPaLXW29T/Dqgpe48P6DK9U7eajuFbKmAFBf8c5ZDz75R6/3X/dTpqW7L1CI9DfE+1DnMwwjY8wj8gYwFFaWt712saCb1NoMFCg80Fq284CrSSzHlg0="
+}
