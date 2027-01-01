@@ -88,6 +88,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        window.hidePhoneControls()
         if (Api.from(this) != null) Library.schedule(this)
         Updater.onInstallResult(this, intent)   // reopened after installing an update
         handlePairLink(intent)
@@ -477,6 +478,7 @@ fun SetupScreen(vm: KidViewModel, canCancel: Boolean) {
                 OutlinedButton(
                     onClick = {
                         scanner.launch(ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE)
+                            .setCaptureActivity(PairScannerActivity::class.java)
                             .setPrompt("Point the camera at the KidView setup code").setBeepEnabled(false).setOrientationLocked(false))
                     },
                     modifier = Modifier.fillMaxWidth(), shape = CircleShape,

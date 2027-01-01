@@ -45,9 +45,14 @@
 
         <!-- QR scanner screen: follow the device's rotation instead of forcing landscape. -->
         <activity
-            android:name="com.journeyapps.barcodescanner.CaptureActivity"
+            android:name=".PairScannerActivity"
+            android:exported="false"
+            android:clearTaskOnLaunch="true"
             android:screenOrientation="fullSensor"
-            tools:replace="screenOrientation" />
+            android:stateNotNeeded="true"
+            android:windowSoftInputMode="stateAlwaysHidden"
+            android:theme="@style/zxing_CaptureTheme" />
+        <activity android:name="com.journeyapps.barcodescanner.CaptureActivity" tools:node="remove" />
 
         <activity
             android:name=".PlayerActivity"

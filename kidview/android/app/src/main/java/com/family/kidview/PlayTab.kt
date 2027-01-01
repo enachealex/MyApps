@@ -435,6 +435,7 @@ private fun LanternBay(api: Api, active: Boolean, onVideos:()->Unit) {
         return
     }
     Dialog(onDismissRequest = { show(null) }) {
+        HideDialogPhoneControls()
         Surface(shape = RoundedCornerShape(24.dp), color = Foam) {
             key(open) {
             Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp),

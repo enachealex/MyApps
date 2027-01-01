@@ -214,7 +214,10 @@ fun UpdatePrompt(trigger: Int, onReady: () -> Unit, onError: () -> Unit, onUpToD
     val r = release ?: return
     AlertDialog(
         onDismissRequest = { if (!busy) { release = null } },
-        title = { Text("A new version of KidView is ready") },
+        title = {
+            HideDialogPhoneControls()
+            Text("A new version of KidView is ready")
+        },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Version ${r.version} (you have ${Updater.currentVersion(ctx)}).")

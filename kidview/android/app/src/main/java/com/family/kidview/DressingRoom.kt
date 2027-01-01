@@ -41,6 +41,7 @@ internal fun DressingRoom(bay:BayGame,finish:(Boolean)->Unit) {
         }
     }
     Dialog(onDismissRequest={ finish(false) },properties=DialogProperties(usePlatformDefaultWidth=false)) {
+        HideDialogPhoneControls()
         BackHandler { finish(false) }
         BoxWithConstraints(Modifier.fillMaxSize().padding(10.dp),contentAlignment=Alignment.Center) {
             val wide=maxWidth>maxHeight

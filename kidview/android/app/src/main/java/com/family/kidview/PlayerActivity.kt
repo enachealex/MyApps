@@ -51,7 +51,6 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
-import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.lifecycleScope
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
@@ -126,7 +125,8 @@ class PlayerActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         // Draw behind the phone's bars, so the video doesn't jump when they appear.
         WindowCompat.setDecorFitsSystemWindows(window, false)
-        showSystemBars(false)
+        window.hidePhoneControls()
+        showStatusBar(false)
         api = Api.from(this) ?: return finish()
         val source = savedInstanceState ?: intent.extras ?: return finish()
         val id = source.getString("id") ?: return finish()
@@ -184,7 +184,7 @@ class PlayerActivity : ComponentActivity() {
                         view.setControllerVisibilityListener(PlayerView.ControllerVisibilityListener { visibility ->
                             val visible = visibility == View.VISIBLE
                             controlsVisible.value = visible
-                            showSystemBars(visible)
+                            showStatusBar(visible)
                         })
                     },
                     onKeepControls = { keep ->
@@ -503,10 +503,9 @@ class PlayerActivity : ComponentActivity() {
         playerView?.let { if (it.isControllerFullyVisible) it.hideController() else it.showController() }
     }
 
-    private fun showSystemBars(show: Boolean) {
+    private fun showStatusBar(show: Boolean) {
         WindowCompat.getInsetsController(window, window.decorView).apply {
-            if (show) show(WindowInsetsCompat.Type.systemBars()) else hide(WindowInsetsCompat.Type.systemBars())
-            systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            if (show) show(WindowInsetsCompat.Type.statusBars()) else hide(WindowInsetsCompat.Type.statusBars())
         }
     }
 
