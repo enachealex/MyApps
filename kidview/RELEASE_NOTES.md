@@ -3,6 +3,12 @@
 Add a section at the top for each release, headed `## <version>`. When you release, that
 section becomes the release notes families see before they choose to update.
 
+## 1.8.0
+
+Try on a whole outfit in Play → Pause → Wardrobe. Turn on Play together on two devices paired to the same home server. Explore Lantern Bay or join Firefly Relay to catch six lights as a team.
+
+Multiplayer needs KidView Server 1.8.0 or later.
+
 ## 1.7.0
 
 Lantern Bay is now one connected world. Walk or drive from your cabin to town and all 64 areas of the Wilds. Drag to steer or tap a green sign to follow the road.
