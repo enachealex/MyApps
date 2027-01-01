@@ -204,6 +204,29 @@ async def api_pair(request: Request):
     return {"token": token}
 
 
+# Ephemeral presence only, scoped to this family's server. Never return device IDs or names.
+_explorers: dict = {}
+_explorers_lock = threading.Lock()
+
+
+@app.post("/api/bay")
+def bay_presence(body: dict, dev: dict = Depends(kid)):
+    if not schedule.status(store.rules_for(dev["id"]), datetime.now())["on"]:
+        raise HTTPException(403, "Play time is paused")
+    limits = {"zone": 8, "x": 1800, "y": 1200, "wave": 1}
+    if body.keys() != limits.keys() or any(
+            type(body[key]) is not int or not 0 <= body[key] <= limit for key, limit in limits.items()):
+        raise HTTPException(400, "Invalid game position")
+    with _explorers_lock:
+        now = time.monotonic()
+        for key, (seen, _) in list(_explorers.items()):
+            if now - seen > 4:
+                del _explorers[key]
+        _explorers[dev["id"]] = (now, body)
+        return {"peers": [point for key, (_, point) in _explorers.items()
+                          if key != dev["id"] and point["zone"] == body["zone"]][:12]}
+
+
 @app.get("/api/home")
 def api_home(dev: dict = Depends(kid), playing: str = "", local: bool = False):
     r = store.rules_for(dev["id"])

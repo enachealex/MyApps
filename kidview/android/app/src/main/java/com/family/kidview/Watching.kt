@@ -39,6 +39,12 @@ object Watching {
         return grant.validIds(time(ctx, grant))
     }
 
+    /** Local games don't need a downloaded video, but use the same offline deadline. */
+    fun offlineTimeLeft(ctx: Context): Boolean {
+        val grant = Prefs(ctx).access
+        return grant.validAt(time(ctx, grant))
+    }
+
     private fun periods(p: Prefs): List<LongArray>? = runCatching {
         val arr = JSONArray(p.offPeriods ?: return null)
         List(arr.length()) { i -> arr.getJSONArray(i).let { longArrayOf(it.getLong(0), it.getLong(1)) } }

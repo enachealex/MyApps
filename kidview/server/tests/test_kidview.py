@@ -46,6 +46,27 @@ class KidViewTests(unittest.IsolatedAsyncioTestCase):
         self.enterContext(patch.object(app, "_addresses", return_value=[]))
         self.extract = self.enterContext(patch.object(youtube, "_extract_video", return_value=INFO))
 
+    async def test_bay_presence_is_paired_ephemeral_and_scoped(self):
+        self.enterContext(patch.object(app, "_explorers", {}))
+        point = dict(zone=2, x=241, y=570, wave=1)
+        token = store.pair(store.family_code(), "Another tablet")
+        other = {"Authorization": f"Bearer {token}"}
+
+        async def visit(headers, **changes):
+            return await self.client.post("/api/bay", json={**point, **changes}, headers=headers)
+
+        self.assertIn((await visit({})).status_code, (401, 403))
+        for bad in ({"zone": 10}, {"x": -1}, {"y": True}, {"wave": "hello"}, {"name": "Tom"}):
+            self.assertEqual(400, (await visit(self.auth, **bad)).status_code)
+        self.assertEqual({"peers": []}, (await visit(self.auth)).json())
+        self.assertEqual({"peers": []}, (await visit(other, zone=1)).json())
+        self.assertEqual({"peers": [point]}, (await visit(other)).json())
+        seen, pos = app._explorers[self.device]
+        app._explorers[self.device] = (seen - 5, pos)
+        self.assertEqual({"peers": []}, (await visit(other)).json())
+        with patch.object(app.schedule, "status", return_value={"on": False}):
+            self.assertEqual(403, (await visit(other)).status_code)
+
     async def get(self, path):
         return await self.client.get(path, headers=self.auth)
 

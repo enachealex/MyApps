@@ -13,7 +13,8 @@ internal data class OfflineAccess(
         return issued + maxOf(wall - received, running)
     }
 
-    fun validIds(now: Long?): Set<String> =
-        if (now == null || now < issued || now >= until || now >= horizon || until - issued > 7 * 86400)
-            emptySet() else ids
+    fun validAt(now: Long?): Boolean =
+        now != null && now >= issued && now < until && now < horizon && until - issued <= 7 * 86400
+
+    fun validIds(now: Long?): Set<String> = if (validAt(now)) ids else emptySet()
 }

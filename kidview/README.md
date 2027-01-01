@@ -62,8 +62,157 @@ every family, who each choose when to install it.
 - **Activity** for 7 days by default (older is deleted), filterable by device, type, date and text.
 - **Offline library**: channels and videos downloaded by the server and copied to devices on home Wi-Fi
   (the kids' **Offline** tab).
-- **Kids' app**: Home, Saved and Offline tabs. Kids save videos with the heart in the player; Saved also
-  has their **History**. Anything blocked since it was saved or watched drops out of both.
+- **Kids' app** has Home, Saved, Offline and Play tabs. Kids save videos with the heart in the player.
+  Saved also has their **History**. Anything blocked since it was saved or watched drops out of both.
+- **Play** opens *Lantern Bay*. New players start at Cedar Hollow. Pause and choose **Back to
+  KidView videos**, or use Android Back, to return to the video library.
+- **Backpack** opens when you tap the orange bag by the coin count or on Moss's back.
+  Pull an item out of its labeled pocket. Tap the orange bag to switch items, or touch
+  the ground outside the item to put it down and walk away.
+  - **Map** unfolds to show the trails, West Bay and East Bay. Swipe the paper or tap
+    a tab to change regions. Drag the red pin onto a destination, or tap its picture.
+    Gold marks your location. The bottom of each town sheet has five shortcuts.
+  - **Journal** opens where you left your bookmark. Swipe either way or tap a corner
+    to flip pages. Follow a story clue, visit a picnic pal, check on a project or
+    see the fish, finds, medals and friendship stickers you've collected.
+  - **Phone** holds the town directory. Tap a neighbor to visit them, or call once
+    you've become friends. This toy phone only reaches characters inside the game.
+- **Cedar Hollow and the trails** share your coins, pets, food, day and clothing with town.
+  Tap the picnic basket, open the orange backpack and drag the snack onto Moss.
+  Try the coat rack or stop in the fern bush to
+  avoid the ranger. Follow **Clue** through four short chapters and vote at town hall.
+  Open the journal for trail clues or pause to see **Jobs** and **Town**.
+  - Touch a gold badge by a work site in Old Mill or on Otter Island. You can also
+    pick a uniform in **Jobs** to follow the trails to work. Work takes place on the map.
+    Connect the fire hose, turn the valve and sweep the stream across the flames. At the
+    port, hold the hook over a crate, lift it over the wall and lower it onto the ship.
+    Other shifts let you manage a crossing, run the clinic, wheel a hiker to the ambulance,
+    order and build a park, deliver packages or photograph birds. Follow the arrows
+    through Old Mill to drive the delivery van from the garage to the loft. For the park
+    and photo jobs, follow **Work** between sites. Touch empty ground to walk away.
+    **Step out** releases the tool. **Work** guides you back. A saved shift keeps
+    completed steps. A partially completed step restarts after closing the app.
+  - Follow the gold star to work on a clue. Sweep the brush across the stump,
+    trace the lock on the chest and pull the bell up from the reef. At the last
+    stop, drag the ballot to choose free camping or free fuel.
+  - Try the road test, swap rides at the garage,
+    refill the tank or paint your ride. The trail license covers the motorcycle, shuttle
+    and tractor. The original town cars still work without a license.
+  - Drag farther to run. Use the footbridge to cross the creek quickly. Look for deer,
+    rabbits and butterflies. Quiet walking lets you get closer. Rain comes every fourth
+    day in warm inland areas, starting on day three.
+  - Drag toward the flag to set golf shot direction and strength. Release to putt.
+    Lead moving snowmen with a throw. Hold and steer for the road test and motocross.
+    Swipe to push off on skates and compensate for moving water when surfing.
+  - Buy a campsite or pie stand. Drag coins from your wallet to the green tray.
+    The last drop pays for the purchase. Walk away before then to keep your money.
+    Bring berries to the stand and advertise before selling.
+    Collect seeds, plant and water a crop in Honeyfield, then sleep or use a tractor
+    before harvesting. In Old Mill, rent the loft for a bed, TV and computer.
+  - The season changes every three days. Tap Holiday square in Old Mill to change it
+    early. Look for Halloween treats at Honeyfield and winter presents at Cloud Pass.
+    The island has surfing, waterskiing and a dive to Glass Reef. Watch for jellyfish.
+  - **Explore together** is off each time you open Play. Turn it on in Pause on each
+    paired device and travel to the same trail region. Other explorers wear turquoise
+    scarves. Tap **Wave** to say hello. Use the matching KidView server with the
+    `/api/bay` endpoint. Each player keeps their own progress. There is no chat, public
+    lobby or shared inventory. The server keeps the latest area, game coordinates and
+    wave in memory, excludes entries older than four seconds and clears stale entries
+    on the next request. Single-player trails work without this endpoint.
+- **Lantern Bay town** has fifteen districts. Play as Moss the sasquatch or switch to
+  Pip the crab from the pause menu. Tap to walk, tap a car to drive and drag to steer.
+  Pick a destination on the **Map** to travel there automatically. Touch the activity name
+  on a West Bay district sign to start work there. **Go** guides you to a stop.
+  For a rally, steer through each flag yourself. For a delivery, drag a parcel into
+  the box. Keep the lens on a bird to take a passenger's photo and follow a firefly
+  with your light to bring it along. Drag the gold star to the posts in order at Star Hill.
+  Deliver mail, guide fireflies, take visitors on tours, race, ski, fish, pick apples or memorize
+  stars. Find a lantern in each district to light up the cabin. Catch the ferry at Harbor
+  for the original Pebble Pier movie quest, pearls and turtle.
+- **Open Streets** connects West Bay and East Bay by road. Cars and buses wait at signals
+  and slow down for walkers. Each district has a resident who travels to work, takes a lunch
+  break and goes home at night. Tap a neighbor to talk. Walk up to a doorway arrow or tap
+  the building to go inside. Walk to the exit mat to return to the street.
+  - Try the watering can beside Cedar Cabin on the dry planter across the road. Open
+    **Map** and pick **East Bay** to find six more jobs. Pick up a tool at the left counter
+    inside a workshop and approach three glowing work sites. Follow the floating tool
+    to sweep water over the dirt, dig, focus a camera, catch moths, turn a wrench
+    or lift a lantern. Touch away from the site to stop working.
+  - Water flower beds on Bloom Hill, photograph hares on Kite Ridge, fix clocks in Clock
+    Square, survey moths in Mothwood, dig for bells at the Shipyard or light the lamps on
+    Beacon Beach. Jobs refresh in the morning. Tap **Tools** or the wrench on the pack.
+    Drag a tool to your character to hold it or put it away. Drag a held tool to the
+    ground to set it down. Drag any tool to the compass to find it or its next job.
+  - Watch birds patrol Kite Ridge, Mothwood and the Shipyard. Hide in bushes, tap **Sneak**
+    and stand still, or tap **Toss** and aim a pine cone to draw the birds away.
+    If they spot you, you return to cover and keep your finds.
+- **Town** opens the daily events board, quest log and neighborhood directory.
+  - Check **Today** in the morning, around lunch and after sunset. Tap **Visit** to join a
+    duck parade, pop bubbles, chase a kite, find the hidden crab, catch stars or launch lanterns.
+    Each event stays available until the next in-game day. Win coins and collect all six stamps.
+  - Open **People** to find a resident where they are right now. Talk on the street or at
+    work. They remember visits, favorite foods, local jobs and events. They can also notice
+    your pet, quiet steps or fast driving. Visit on different days and help out to earn hearts.
+    Best friends offer a berry tart each day.
+  - A gold **!** marks a new request and a green check marks a handoff or reward. Each of the
+    15 residents has two connected quests. Return a missing item, meet another neighbor and
+    help with a local activity. Finish both to hang a friendship flag at their building.
+    Use **Quests** to find the next person or object. Accepted quests stay open across days.
+  - Tap a neighbor. They'll stop to talk while the rest of town keeps moving. Choose
+    a reply below their speech bubble, ask a question, suggest a new landmark or propose
+    a party. Ask **Can I help?** for a favor. Open the pack during a conversation and
+    drag a favorite snack to the speaker to give a gift. Tap **Bye!** or walk away to leave.
+  - Choose **Just you and me!** for two friendship hearts with that neighbor. Invite a friend
+    instead to earn one heart with each as you visit the friend and pick a color together.
+    Each neighbor can have up to five hearts.
+  - Follow **Town → Quests** to gather wood and paint or play the party game. Return to the
+    host for 25 coins and choose who to thank on the ribbon. Naming a neighbor gives them
+    another heart. Look for the new decorations outside the host’s building.
+  - Each neighbor can work on one plan at a time. Visit on a later day to try the other
+    idea. After both plans, you can change the sign’s color once a day.
+- **Calling friends** unlocks at three hearts. Pull out the phone, swipe through contacts
+  and tap a friend's name. Wait for them to answer, suggest a plan and tap **Let’s go!**
+  When the phone rings, answer to hear the invitation. Put it away to decide later that
+  day, or decline without losing hearts.
+  - **Come over** takes you to Cedar Cabin. In Snack Pairs, drag a bottom card onto
+    your friend's gold card. Match all three for their favorite snack.
+  - **Go for a drive** puts your friend in the passenger seat. Steer until the progress
+    meter fills. Parking pauses the ride.
+  - **Go fishing** takes you to Lily Lake. Drag the float over the fish and hold to hook
+    it. Follow the fish and lift your finger when the line tension turns red. Your friend
+    takes the middle turn.
+  - **Go camping** takes you to Whisper Camp. Pitch the tent together and your friend
+    brings the first log. Light the fire, then toast marshmallows or sleep in the tent.
+  - Ask **Hang out?** while talking to invite a friend in person.
+    Pull out the phone during an outing to continue, switch activities or say
+    goodbye. Friends stay with you until you say goodbye, even after you save. They
+    wait at the harbor during a trip to Pebble Pier. Each friend remembers your last
+    adventure and earns up to one extra friendship heart a day from outings.
+- **Cooking** works at home and in the café. Slide a dish up to the pan. Drag bread
+  and a topping into the pan, stir in a circle, swipe up to flip and move the finished
+  meal onto the plate. Ingredients stay in the bag until you finish.
+- **The Night Market** is an eight-chapter story in Lantern Bay. Turn to the second journal spread or
+  visit June inside Cedar Cabin to begin. Gold signs point to the next activity. Tap an object
+  to walk over and use it. The bottom row on the town map has shortcuts to the story locations.
+  - Drag food into the basket at Clover Market. At checkout, slide each item onto
+    the scanner or up into **Return**. Drag coins into **Pay** to settle the bill.
+    Leaving halfway keeps both your coins and the unpurchased groceries in the basket.
+    Talk to Kit and drag requested items onto the shelf to earn coins.
+  - At Honeybee Café or Sunset Grill, slide a dish up to the bell to order it and
+    pay at the till. Deliver a cooked meal from your pack to Bo or pack a hiker’s lunch.
+    Tap a walking neighbor to share a picnic.
+  - Visit June to upgrade the cabin. Try on hats, harvest greenhouse berries and take a pet
+    along. Tap the pack on Moss’s back or the orange pack by the coin count.
+    Drag a snack to your pet or eat it yourself for extra energy. Pull out the ball
+    to play fetch in town or indoors.
+  - Pitch a tent at Whisper Camp. Hold still when the owl watches, collect three logs and
+    light the fire. Sleep here or at home to start a new day and refresh the picnic requests.
+  - Sail from Lantern Quay, collect three floating lights and return them to the jetty.
+    Drag to steer or use **Pilot** for one leg. Lift each lantern into the boat when
+    you come to a stop. **Moor** keeps recovered lights aboard.
+- **Game saves** preserve existing beach and mainland progress across updates. Progress stays on the
+  device until you pair it again. Watching schedules, the Watching switch and each device's
+  offline allowance also apply to Play. The game needs no video downloads.
 - **Playback queue**. Tap the picture to show Previous, Next and your position in the list.
   When a video finishes, **More to watch** slides up. Swipe sideways and tap a thumbnail to play it.
 - **Autoplay** starts off. Switch it on under **Home → Watching** on the dashboard or

@@ -128,6 +128,13 @@ class Api(server: String, val token: String?, context: Context? = null) {
         return call(req).optString("token").takeIf { it.isNotBlank() } ?: throw ApiException("Invalid pairing response.")
     }
 
+    internal suspend fun explore(zone:Int,x:Int,y:Int,wave:Boolean):JSONArray {
+        val data=JSONObject().put("zone",zone).put("x",x).put("y",y).put("wave",if(wave) 1 else 0)
+        val request=get("/api/bay").newBuilder()
+            .post(data.toString().toRequestBody("application/json".toMediaType())).build()
+        return call(request,quick=true).getJSONArray("peers")
+    }
+
     suspend fun home(): Home {
         val o = call(get("/api/home"), quick = true)
         return Home(o.optBoolean("paused"), o.optBoolean("search_enabled", true), videos(o.optJSONArray("picks")),

@@ -46,6 +46,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -74,6 +75,7 @@ enum class Tab(val label: String, @DrawableRes val icon: Int) {
     Home("Home", R.drawable.ic_home),
     Saved("Saved", R.drawable.ic_heart),
     Offline("Offline", R.drawable.ic_offline),
+    Play("Play", R.drawable.ic_game),
 }
 
 /**
@@ -140,9 +142,10 @@ fun KidsScreen(vm: KidViewModel) {
         if (vm.tab == Tab.Saved) vm.refreshSaved()
     }
     BackHandler(enabled = vm.tab != Tab.Home) { vm.tab = Tab.Home }
-    LaunchedEffect(Unit) {
+    LaunchedEffect(vm.tab == Tab.Play) {
+        if (vm.tab == Tab.Play) vm.recheck()
         while (true) {
-            delay(30_000)
+            delay(if (vm.tab == Tab.Play) 5_000 else 30_000)
             vm.recheck()
         }
     }
@@ -153,6 +156,7 @@ fun KidsScreen(vm: KidViewModel) {
             Tab.Home -> if (vm.offline) vm.onDevice else vm.results ?: (vm.home?.picks.orEmpty() + vm.recommended.flatMap { it.second })
             Tab.Saved -> if (vm.showHistory) vm.history.orEmpty().map { it.video } else vm.savedVideos.orEmpty()
             Tab.Offline -> vm.onDevice
+            Tab.Play -> return
         }
         val queue = VideoQueue.start(list, v.id) ?: return
         context.startActivity(Intent(context, PlayerActivity::class.java)
@@ -171,14 +175,16 @@ fun KidsScreen(vm: KidViewModel) {
                     Tab.Home -> HomeTab(vm, api, bar, ::open)
                     Tab.Saved -> SavedTab(vm, api, bar, ::open)
                     Tab.Offline -> OfflineTab(vm, api, bar, ::open)
+                    Tab.Play -> PlayTab(vm, api)
                 }
             }
         }
-        TabBar(vm.tab) { vm.tab = it }
+        if(vm.tab!=Tab.Play || vm.home?.paused!=false) TabBar(vm.tab) { vm.tab = it }
+        else Spacer(Modifier.windowInsetsBottomHeight(WindowInsets.systemBars))
     }
 }
 
-// ------------------------------------------------------------------ the three tabs
+// ------------------------------------------------------------------ video tabs
 
 @Composable
 private fun HomeTab(vm: KidViewModel, api: Api, bar: HidingBarState, open: (Video) -> Unit) {
@@ -423,7 +429,9 @@ private fun Pill(label: String, @DrawableRes icon: Int, selected: Boolean, onCli
 @Composable
 private fun TabBar(current: Tab, onSelect: (Tab) -> Unit) {
     // A phone on its side has little height to spare.
-    val short = LocalConfiguration.current.screenHeightDp < 480
+    val window = LocalWindowInfo.current.containerSize
+    val short = with(LocalDensity.current) { window.height.toDp() < 480.dp }
+    val compact = with(LocalDensity.current) { window.width.toDp() < 540.dp }
     Surface(color = Color.White, shadowElevation = 8.dp) {
         Row(
             Modifier.fillMaxWidth()
@@ -439,15 +447,23 @@ private fun TabBar(current: Tab, onSelect: (Tab) -> Unit) {
                         .selectable(selected = on, role = Role.Tab, onClick = { onSelect(t) }),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Row(
-                        Modifier.clip(CircleShape).background(if (on) Purple.copy(alpha = 0.13f) else Color.Transparent)
-                            .padding(horizontal = 16.dp, vertical = if (short) 6.dp else 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Icon(painterResource(t.icon), null, Modifier.size(24.dp), tint = if (on) Purple else Muted)
-                        Spacer(Modifier.width(8.dp))
-                        Text(t.label, fontSize = 16.sp, fontWeight = if (on) FontWeight.Bold else FontWeight.Medium,
-                            color = if (on) PurpleDark else Muted)
+                    val pill = Modifier.clip(CircleShape).background(if (on) Purple.copy(alpha = 0.13f) else Color.Transparent)
+                    val tint = if (on) Purple else Muted
+                    val weight = if (on) FontWeight.Bold else FontWeight.Medium
+                    if (compact) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Icon(painterResource(t.icon), null, pill.padding(horizontal = 14.dp, vertical = 2.dp).size(22.dp), tint = tint)
+                            Text(t.label, fontSize = 12.sp, lineHeight = 15.sp, fontWeight = weight, maxLines = 1,
+                                color = if (on) PurpleDark else Muted)
+                        }
+                    } else {
+                        Row(pill.padding(horizontal = 12.dp, vertical = if (short) 6.dp else 8.dp),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            Icon(painterResource(t.icon), null, Modifier.size(24.dp), tint = tint)
+                            Spacer(Modifier.width(8.dp))
+                            Text(t.label, fontSize = 16.sp, fontWeight = weight, maxLines = 1,
+                                color = if (on) PurpleDark else Muted)
+                        }
                     }
                 }
             }

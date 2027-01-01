@@ -11,6 +11,16 @@ import java.util.Base64
 class OfflineAccessTest {
     private val grant = OfflineAccess(100, 200, 300, 1000, 50, 4, setOf("approved"))
 
+    @Test fun offlinePlayDoesNotRequireDownloadsButRespectsTimeLimits() {
+        val empty = grant.copy(ids = emptySet())
+        assertTrue(empty.validAt(100))
+        assertFalse(empty.validAt(null))
+        assertFalse(empty.validAt(200))
+        assertFalse(empty.copy(until = 100).validAt(100))
+        assertFalse(empty.copy(horizon = 112).validAt(112))
+        assertFalse(empty.copy(until = 101 + 7 * 86400).validAt(100))
+    }
+
     @Test fun permitsOnlyApprovedUntilDeadline() {
         assertEquals(setOf("approved"), grant.validIds(grant.time(1005, 55, 4)))
         assertTrue(grant.validIds(grant.time(1100, 150, 4)).isEmpty())

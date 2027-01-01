@@ -3,6 +3,16 @@
 Add a section at the top for each release, headed `## <version>`. When you release, that
 section becomes the release notes families see before they choose to update.
 
+## 1.6.0
+
+KidView now includes Lantern Bay, a game alongside the videos in the new Play tab. Update the home server first, then install the Android updates over your existing apps to keep pairing and downloads.
+
+- Explore the woods and town as Moss. Make friends, do jobs, care for a pet and fix up a cabin.
+- Tap the orange backpack and drag out the map, journal or phone. Place a pin to travel and turn the journal pages to follow clues.
+- Earn three hearts with a neighbor, then call them to go fishing, camp, take a drive or play at home. Calls stay inside the game and use no real contacts.
+- Play follows your family's watching schedule. Progress stays on the device. Optional shared exploration lets paired players on the same home server see each other and wave on the trails.
+- To return to videos, pause the game and choose Back to KidView videos.
+
 ## 1.1.0
 
 Update the home server first, then install both Android updates over your existing apps. Keep the apps installed to preserve pairing and downloads.
