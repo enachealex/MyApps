@@ -74,6 +74,8 @@ fun WatchingTab(vm: ParentViewModel) {
             }
         }
 
+        item { FamilyGames(vm) }
+
         item {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {

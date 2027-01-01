@@ -133,6 +133,73 @@ class KidViewTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(0, (await visit(self.auth, 0))["score"])
         self.assertEqual(1, len(group.players))
 
+    async def test_game_control_is_parent_only_and_keeps_videos_available(self):
+        path = "devices/" + self.device + "/game"
+        for url in ("/admin/api/games", "/admin/api/" + path):
+            r = await self.client.post(url, headers=self.auth, json={"paused": True})
+            self.assertIn(r.status_code, (401, 403))
+        self.assertEqual(401, (await self.client.post("/api/bay/time")).status_code)
+        for changes in ({"minutes": -1}, {"minutes": True}, {"used": 0}, {"start": 500, "end": 400},
+                        {"together": 1}, {"extra": 10}, {"offline": "false"}, {"paused": 0}):
+            r = await self.client.post("/admin/api/" + path, headers={"X-KidView-Admin": "1"}, json=changes)
+            self.assertEqual(400, r.status_code, changes)
+        before = (await self.get("/api/home")).json()
+        self.assertTrue(before["game_offline"])
+        await self.admin(path, {"paused": True})
+        info = (await self.get("/api/home")).json()
+        self.assertFalse(info["game_offline"])
+        self.assertFalse(info["paused"])
+        self.assertEqual(before["rules_rev"], info["rules_rev"])
+        blocked = (await self.client.post("/api/bay/time", headers=self.auth, json={"paused": False})).json()
+        self.assertEqual(("paused", 0), (blocked["reason"], blocked["seconds"]))
+        self.assertEqual(403, (await self._join(self.auth)).status_code)
+        await self.admin(path, {"paused": False, "together": False})
+        self.assertEqual(403, (await self._join(self.auth)).status_code)
+        self.assertEqual(403, (await self.client.post("/api/bay", headers=self.auth,
+                              json=dict(zone=0, x=0, y=0, wave=0))).status_code)
+        self.assertGreater((await self.client.post("/api/bay/time", headers=self.auth)).json()["seconds"], 0)
+        await self.admin(path, {"offline": False})
+        self.assertFalse((await self.get("/api/library")).json()["game_offline"])
+
+    async def test_game_grants_are_idempotent_durable_and_reset_at_midnight(self):
+        from datetime import datetime, timedelta
+        start = datetime(2027, 1, 1, 10)
+        def at(offset=0, **kwargs):
+            return app.playtime.status(self.device, now=start + timedelta(seconds=offset), **kwargs)
+        self.assertFalse(at(changes={"minutes": 1})["offline_ok"])
+        self.assertFalse(app.playtime.together(self.device, start))
+        self.assertEqual(6, at(play=True)["seconds"])
+        self.assertTrue(app.playtime.together(self.device, start))
+        self.assertEqual(60, at(play=True)["remaining"])
+        self.assertEqual(54, at(120)["remaining"])  # Background time is free.
+        store._settings = store._load()
+        for elapsed in range(0, 54, 2):
+            state = at(120 + elapsed, play=True)
+            self.assertEqual(54 - elapsed, state["remaining"])
+            self.assertEqual(min(6, 54 - elapsed), state["seconds"])
+        self.assertEqual("limit", at(174, play=True)["reason"])
+        self.assertEqual(300, at(174, changes={"extra": 5})["remaining"])
+        self.assertEqual(60, at(86400)["remaining"])
+        self.assertEqual(0, at(86400)["bonus"])
+        self.assertEqual(2, at(14*3600-2, play=True)["seconds"])
+        self.assertEqual("hours", at(86400, changes={"start": 660, "end": 720})["reason"])
+        self.assertEqual(6, at(90000, play=True)["seconds"])
+        self.assertEqual("hours", at(93600)["reason"])
+
+    async def test_family_pause_preserves_individual_settings_and_hides_peers(self):
+        token = store.pair(store.family_code(), "Second player")
+        other = {"Authorization": "Bearer " + token}
+        path = "devices/" + self.device + "/game"
+        await self._join(self.auth)
+        self.assertEqual(1, len((await self._join(other)).json()["peers"]))
+        await self.admin(path, {"paused": True})
+        self.assertEqual([], (await self._join(other)).json()["peers"])
+        await self.admin("games", {"paused": True})
+        self.assertEqual(403, (await self._join(other)).status_code)
+        await self.admin("games", {"paused": False})
+        self.assertEqual(200, (await self._join(other)).status_code)
+        self.assertEqual(403, (await self._join(self.auth)).status_code)
+
     async def get(self, path):
         return await self.client.get(path, headers=self.auth)
 

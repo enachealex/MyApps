@@ -69,15 +69,21 @@ internal fun PlayTab(vm: KidViewModel, api: Api) {
         home == null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
         home.paused || paused -> BigMessage("🌙", "Play time is over for now",
             Watching.backText(home.backAt ?: Watching.backAt(context)))
-        !connected -> BigMessage("📡", "Connect to play", "Connect to your home Wi-Fi to check play time.")
-        else -> key(api) { LanternBay(api, active, onVideos={ vm.tab=Tab.Home }) }
+        !connected -> BigMessage("📡", "Connect to play", "Connect to your home Wi-Fi to check play time.",
+            "Back to videos" to { vm.tab=Tab.Home })
+        else -> key(api) {
+            val videos = { vm.tab=Tab.Home }
+            GameTime(api, active, videos) { together, seconds ->
+                LanternBay(api, active, together, seconds, videos)
+            }
+        }
     }
 }
 
 private enum class Panel { MENU, PLACE, MOVIE, TOWN, JOBS, WARDROBE }
 
 @Composable
-private fun LanternBay(api: Api, active: Boolean, onVideos:()->Unit) {
+private fun LanternBay(api: Api, active: Boolean, together: Boolean, seconds: Int, onVideos:()->Unit) {
     val context = LocalContext.current
     // Pairing clears this same preferences file, so a new child starts with a clean bay.
     val store = remember { context.getSharedPreferences("kidview", Context.MODE_PRIVATE) }
@@ -95,7 +101,7 @@ private fun LanternBay(api: Api, active: Boolean, onVideos:()->Unit) {
     var ride by remember { mutableStateOf(wild.vehicle) }
     var hearts by remember { mutableIntStateOf(wild.health) }
     var fullness by remember { mutableIntStateOf(wild.hunger.toInt()/20) }
-    var online by remember { mutableStateOf(false) }
+    var online by remember(together) { mutableStateOf(false) }
     var teamLabel by remember { mutableStateOf("Connecting…") }
     val team=bay.team
     var dialogue by remember { mutableStateOf("") }
@@ -368,6 +374,9 @@ private fun LanternBay(api: Api, active: Boolean, onVideos:()->Unit) {
             ConversationInScene(talk,speakerAnchor,::depart)
         } else Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal=9.dp,vertical=7.dp),
             horizontalAlignment=Alignment.CenterHorizontally) {
+            if(seconds in 1..60) Text("$seconds seconds left • Game saves automatically",
+                fontSize=13.sp,color=Ocean,fontWeight=FontWeight.Bold,
+                modifier=Modifier.clip(RoundedCornerShape(18.dp)).background(Sunny).padding(horizontal=10.dp,vertical=3.dp))
             if(street && hands==null) Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp)) {
                 if(driving==null) {
                     FieldButton(if(sneaking) "Walk" else "Sneak",sneaking) { bay.field.toggleQuiet(); updateHud() }
@@ -461,14 +470,15 @@ private fun LanternBay(api: Api, active: Boolean, onVideos:()->Unit) {
                     }
                     Panel.MENU -> {
                         Heading(if (beach) "Pebble Pier" else "Lantern Bay")
+                        if(seconds>=0) Note("Play time left • ${seconds/60}m ${seconds%60}s")
                         DockButton("Back to KidView videos") { save(); onVideos() }
                         Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
                             DockButton("Wardrobe") { show(Panel.WARDROBE) }
                             DockButton("Resume") { show(null) }
                         }
                         Row(verticalAlignment=Alignment.CenterVertically) {
-                            Text("Play together  ",color=Ocean,fontWeight=FontWeight.Bold)
-                            Switch(online,onCheckedChange={ online=it })
+                            Text(if(together) "Play together  " else "Solo play only  ",color=Ocean,fontWeight=FontWeight.Bold)
+                            Switch(online,onCheckedChange={ online=it },enabled=together)
                         }
                         if(online) {
                             val me=team.slot

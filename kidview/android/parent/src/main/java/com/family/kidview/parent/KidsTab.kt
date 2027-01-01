@@ -175,8 +175,8 @@ private fun LazyListScope.oneKid(vm: ParentViewModel) {
     }
     item { KidHeader(vm, k) }
     item {
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf("recommended" to "Recommended", "restrictions" to "Restrictions").forEach { (t, label) ->
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf("recommended" to "Recommended", "game" to "Game", "restrictions" to "Restrictions").forEach { (t, label) ->
                 FilterChip(selected = vm.kidTab == t, onClick = {
                     vm.kidTab = t
                     if (t == "recommended" && vm.kidRec == null) vm.loadKidRec()
@@ -185,6 +185,7 @@ private fun LazyListScope.oneKid(vm: ParentViewModel) {
         }
     }
     when (vm.kidTab) {
+        "game" -> item { key(vm.kidSel) { GameControls(vm, k.optJSONObject("game")) } }
         "restrictions" -> restrictions(vm, k)
         else -> recommended(vm)
     }

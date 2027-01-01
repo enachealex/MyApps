@@ -393,6 +393,18 @@ class ParentViewModel(app: Application) : AndroidViewModel(app) {
         snack = "Added " + (found.str("name").ifBlank { found.str("title") })
     }
 
+    fun pauseGames(paused: Boolean) = act(if (paused) "Games paused for everyone" else "Family pause lifted") {
+        it.post("/admin/api/games", jsonOf("paused" to paused))
+    }
+
+    fun gameSetting(key: String, value: Any) {
+        val id = kidSel ?: return
+        act("Game settings saved for $kidName") {
+            val game = it.post("/admin/api/devices/$id/game", jsonOf(key to value)).getJSONObject("game")
+            if (kidSel == id) kidData = kidData?.let { data -> JSONObject(data.toString()).put("game", game) }
+        }
+    }
+
     fun setKidLimit(key: String, value: Any?) {
         val id = kidSel ?: return
         act("Saved for $kidName") { it.post("/admin/api/devices/$id/limits", jsonOf(key to value)) }

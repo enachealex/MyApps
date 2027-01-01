@@ -122,6 +122,9 @@ td.acts button { margin-left: 4px; }
 .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
 .seg button { border: 0; background: var(--card); color: var(--muted); padding: 8px 12px; font: inherit; cursor: pointer; }
 .seg button.on { background: var(--accent); color: #fff; }
+#kidTabs { display: flex; flex-wrap: wrap; width: fit-content; }
+#kidTabs button, #gameControls button, #gameControls input { min-height: 44px; }
+#gameControls input[type=number] { width: 100px; }
 .empty { color: var(--muted); padding: 18px 0; text-align: center; }
 .filters { display: flex; flex-wrap: wrap; gap: 10px 12px; align-items: flex-end; margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--line); }
 .filters label { display: flex; flex-direction: column; gap: 4px; }
@@ -220,6 +223,8 @@ body { padding-left: env(safe-area-inset-left); padding-right: env(safe-area-ins
         <div class="row between"><div><div class="big-status" id="watchBig"></div><div class="muted" id="watchWhy"></div></div>
           <label class="switch"><input type="checkbox" id="watchMain"><span></span></label></div>
         <div id="resumeRow" style="margin-top:10px" hidden><button class="btn small" id="resumeBtn">Go back to the schedule</button></div>
+        <div class="setting"><div><b>Games</b><small>Manage each device under Kids → Game. Offline changes apply on reconnect.</small></div>
+          <button class="btn" id="gamePause"></button></div>
         <div class="setting" style="margin-top:10px"><div><b>Allow searching</b><small>Turn off to show only Picks on Home</small></div>
           <label class="switch"><input type="checkbox" data-rule="search_enabled"><span></span></label></div>
         <div class="setting"><div><b>Autoplay</b><small>Play the next video in the list after a five-second countdown</small></div>
@@ -349,7 +354,7 @@ body { padding-left: env(safe-area-inset-left); padding-right: env(safe-area-ins
       </div>
       <div class="card wide" id="kidHeader" hidden></div>
       <div class="wide" id="kidTabsRow" hidden>
-        <div class="seg" id="kidTabs"><button data-kt="activity" class="on">Activity</button><button data-kt="recommended">Recommended</button><button data-kt="restrictions">Restrictions</button></div>
+        <div class="seg" id="kidTabs"><button data-kt="activity" class="on">Activity</button><button data-kt="game">Game</button><button data-kt="recommended">Recommended</button><button data-kt="restrictions">Restrictions</button></div>
       </div>
       <div class="wide" id="kidBody"></div>
     </div>
@@ -938,6 +943,7 @@ function startRename(id) {
 function renderHome() {
   const r = S.rules, w = S.watching, on = w.on;
   $('#watchTop').checked = $('#watchMain').checked = on;
+  $('#gamePause').textContent = S.games_paused ? 'Lift family pause' : 'Pause all games';
   $('#watchLabel').textContent = on ? 'Watching is on' : 'Watching is off';
   $('#watchBig').textContent = on ? 'On' : 'Off — kids see "Video time is over"';
   $('#watchBig').style.color = on ? 'var(--ok)' : 'var(--bad)';
@@ -1186,6 +1192,12 @@ document.addEventListener('click', async e => {
   } catch (err) { toast(err.message); }
 });
 for (const id of ['watchTop', 'watchMain']) $('#' + id).onchange = e => flipWatching(e.target.checked);
+$('#gamePause').onclick = async () => {
+  try {
+    await api('/admin/api/games', {paused: !S.games_paused});
+    await load();
+  } catch (err) { toast(err.message); }
+};
 $('#resumeBtn').onclick = async () => { S = await api('/admin/api/watching/resume', {}); renderAll(); toast('Back on the schedule'); };
 $$('[data-rule]').forEach(el => el.onchange = () => setRule({ [el.dataset.rule]: el.checked }));
 $('#modeSwitch').onchange = e => setRule({ mode: e.target.checked ? 'allowlist' : 'blocklist' });
@@ -1258,6 +1270,7 @@ function renderKid() {
     </div>`;
   $$('#kidTabs button').forEach(b => b.classList.toggle('on', b.dataset.kt === kidTab));
   if (kidTab === 'activity') renderKidActivity();
+  if (kidTab === 'game') renderGame();
   if (kidTab === 'recommended') { if (!kidRec || kidRec.id !== kidSel) loadKidRec(); else renderKidRec(); }
   if (kidTab === 'restrictions') renderKidLimits();
 }
@@ -1315,6 +1328,53 @@ function kidList(key, title, kind, sub) {
       <div class="grow"><div class="t">${esc(i.title || i.name || i.id)}</div>${i.channel ? `<small>${esc(i.channel)}</small>` : ''}</div>
       <button class="btn small" data-kid-unlist="${key}" data-id="${esc(i.id)}">Remove</button></div>`).join('') : '<div class="empty">None</div>'}</div></div>`;
 }
+function renderGame() {
+  const g = kidData.game, id = kidData.device.id;
+  const duration = n => `${Math.floor(n/60)}m ${n%60}s`;
+  const time = n => String(Math.floor(n/60)%24).padStart(2,'0') + ':' + String(n%60).padStart(2,'0');
+  const reason = {paused: g.family ? 'Family pause' : 'Paused', hours: 'Outside play hours', limit: 'Time’s up', schedule: 'Watching off'};
+  const restricted = g.minutes || g.start || g.end !== 1440;
+  $('#kidBody').innerHTML = `<div class="kid-grid" id="gameControls">
+    <div class="card"><h2>Lantern Bay · ${reason[g.reason] || (g.playing ? 'Playing now' : 'Available')}</h2>
+      <p class="sub">${duration(g.used)} online today · ${g.remaining < 0 ? 'No daily limit' : duration(g.remaining)+' left · +'+g.bonus+' min today'}</p>
+      <div class="row">
+        <button class="btn primary" id="gameNow">${g.paused ? 'Resume for this device' : 'Pause now'}</button>
+        ${g.minutes ? '<button class="btn" data-bonus="5">+5 min today</button><button class="btn" data-bonus="15">+15 min today</button>' : ''}
+      </div>
+      <p class="sub">Connected games stop within seconds. Kids need KidView 1.8.1 or later. Time includes menus and up to six seconds after leaving.</p>
+      ${g.family ? '<p>Lift the family pause on Home to allow games.</p>' : ''}
+      <div class="setting"><b>Play together</b><label class="switch"><input aria-label="Play together" type="checkbox" id="gameTogether" ${g.together?'checked':''}><span></span></label></div>
+      <div class="setting"><div><b>Allow offline solo play</b><small>Requires no daily limit and all-day hours. Pauses apply on reconnect.</small></div>
+        <label class="switch"><input aria-label="Allow offline solo play" type="checkbox" id="gameOffline" ${restricted?'disabled':g.offline?'checked':''}><span></span></label></div>
+    </div>
+    <div class="card"><h2>Daily allowance</h2>
+      <p class="sub">Home server time. Time resets at midnight. Watching schedules still apply.</p>
+      <form id="gameHours">
+        <label class="setting">Minutes per day (0 for unlimited)<input id="gameMinutes" type="number" min="0" max="1440" required value="${g.minutes}"></label>
+        <label class="setting">From<input id="gameStart" type="time" required value="${time(g.start)}"></label>
+        <label class="setting">Until (00:00 for midnight)<input id="gameEnd" type="time" required value="${time(g.end)}"></label>
+        <button class="btn primary">Save play time</button>
+      </form>
+    </div></div>`;
+  async function change(values) {
+    try {
+      await api('/admin/api/devices/'+id+'/game', values);
+      toast('Game settings saved');
+    } catch (err) { toast(err.message); }
+    if (kidSel === id) await loadKid();
+  }
+  $('#gameNow').onclick = () => change({paused: !g.paused});
+  $('#gameTogether').onchange = e => change({together: e.target.checked});
+  $('#gameOffline').onchange = e => change({offline: e.target.checked});
+  $$('#gameControls [data-bonus]').forEach(b => b.onclick = () => change({extra: Number(b.dataset.bonus)}));
+  $('#gameHours').onsubmit = e => {
+    e.preventDefault();
+    e.stopPropagation();
+    const minutes = selector => $(selector).valueAsNumber / 60000;
+    change({minutes: Number($('#gameMinutes').value), start: minutes('#gameStart'), end: minutes('#gameEnd') || 1440});
+  };
+}
+
 function renderKidLimits() {
   const L = kidData.limits, n = esc(kidName());
   $('#kidBody').innerHTML = `<div class="kid-grid">

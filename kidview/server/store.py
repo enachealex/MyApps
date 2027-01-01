@@ -294,6 +294,29 @@ SAVED_MAX = 500
 SAVED_FIELDS = ("id", "title", "channel", "channel_id", "duration", "short", "age_limit", "tags")
 
 
+def pause_games(paused: bool | None = None) -> bool:
+    with _lock:
+        if paused is not None:
+            _settings["games_paused"] = paused
+            _save()
+        return _settings.get("games_paused", False)
+
+
+@contextmanager
+def game_settings(device_id: str):
+    """Make a play grant and its daily charge one transaction, separate from video rules."""
+    with _lock:
+        device = _by_id(device_id)
+        if device is None:
+            raise KeyError(device_id)
+        original = device.get("game", {})
+        game = dict(original)
+        yield game
+        if game != original:
+            device["game"] = game
+            _save()
+
+
 def saved_videos(device_id: str) -> list[dict]:
     """The videos this device saved, newest first."""
     with _lock:

@@ -36,6 +36,7 @@ import schedule
 import store
 import version
 import bay_team
+import playtime
 import webapp
 import youtube
 
@@ -212,7 +213,7 @@ _explorers_lock = threading.Lock()
 
 @app.post("/api/bay")
 def bay_presence(body: dict, dev: dict = Depends(kid)):
-    if not schedule.status(store.rules_for(dev["id"]), datetime.now())["on"]:
+    if not playtime.together(dev["id"], datetime.now()):
         raise HTTPException(403, "Play time is paused")
     # The Wilds are a single continuous eight-by-eight landscape.
     span = 8 if body.get("zone") == 9 else 1
@@ -223,7 +224,7 @@ def bay_presence(body: dict, dev: dict = Depends(kid)):
     with _explorers_lock:
         now = time.monotonic()
         for key, (seen, _) in list(_explorers.items()):
-            if now - seen > 4:
+            if now - seen > 4 or not playtime.together(key, datetime.now()):
                 del _explorers[key]
         _explorers[dev["id"]] = (now, body)
         return {"peers": [point for key, (_, point) in _explorers.items()
@@ -238,15 +239,24 @@ def bay_together(body: dict, dev: dict = Depends(kid)):
     now = datetime.now()
 
     def allowed(device_id):
-        return store.paired(device_id) and schedule.status(store.rules_for(device_id), now)["on"]
+        return playtime.together(device_id, now)
 
     return _play_group.exchange(dev["id"], body, allowed)
+
+
+@app.post("/api/bay/time")
+def bay_time(dev: dict = Depends(kid)):
+    try:
+        return playtime.status(dev["id"], play=True)
+    except KeyError:
+        raise HTTPException(401, "This device isn't paired")
 
 
 @app.get("/api/home")
 def api_home(dev: dict = Depends(kid), playing: str = "", local: bool = False):
     r = store.rules_for(dev["id"])
     w = _watching(r)
+    w["game_offline"] = playtime.status(dev["id"])["offline_ok"]
     if playing:
         if not youtube.is_video_id(playing):
             raise HTTPException(404)
@@ -461,6 +471,7 @@ def api_library(dev: dict = Depends(kid)):
     """What each device should have saved for offline watching, plus watching times for offline use."""
     r = store.rules_for(dev["id"])
     w = _watching(r)
+    w["game_offline"] = playtime.status(dev["id"])["offline_ok"]
     allowed = set(w["offline_ids"])
     return {**w, "items": [i for i in library.ready_items() if i["id"] in allowed]}
 
@@ -764,6 +775,7 @@ def admin_state(request: Request, actor: str = Depends(parent)):
         "rules": r,
         # Family-wide status: only schedules that apply to every device. Each device page shows its own.
         "watching": schedule.status(store.family_rules()),
+        "games_paused": store.pause_games(),
         "family_code": store.family_code(),
         "devices": store.devices(),
         "parents": store.parents(),
@@ -1138,6 +1150,28 @@ LIMIT_LABELS = {
 }
 
 
+@app.post("/admin/api/games")
+def admin_game_pause(body: dict, actor: str = Depends(parent)):
+    if body.keys() != {"paused"} or type(body["paused"]) is not bool:
+        raise HTTPException(400, "Choose pause or resume")
+    paused = store.pause_games(body["paused"])
+    _changed(actor, "Games paused for everyone" if paused else "Family game pause lifted")
+    return {"games_paused": paused}
+
+
+@app.post("/admin/api/devices/{device_id}/game")
+def admin_game_controls(device_id: str, body: dict, actor: str = Depends(parent)):
+    d = _device_or_404(device_id)
+    try:
+        status = playtime.status(device_id, changes=body)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    except KeyError:
+        raise HTTPException(404, "Device removed")
+    _changed(actor, f"{d['name']} game settings changed • " + ", ".join(f"{k}={v}" for k, v in body.items()))
+    return {"game": status}
+
+
 @app.get("/admin/api/devices/{device_id}", dependencies=[Depends(parent)])
 def admin_device(device_id: str):
     """Everything about one kid's device: status, restrictions, stats and activity."""
@@ -1148,6 +1182,7 @@ def admin_device(device_id: str):
     return {
         "device": {k: d.get(k) for k in ("id", "name", "added", "last_seen")},
         "watching": schedule.status(r),
+        "game": playtime.status(device_id),
         "limits": store.device_limits(device_id),
         "last_sync": d.get("last_sync"),
         "policy_current": d.get("synced_revision") == rules_rev(r),

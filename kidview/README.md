@@ -66,6 +66,20 @@ every family, who each choose when to install it.
   Saved also has their **History**. Anything blocked since it was saved or watched drops out of both.
 - **Play** opens *Lantern Bay*. New players start at Cedar Hollow. Pause and choose **Back to
   KidView videos**, or use Android Back, to return to the video library.
+  Android's bottom buttons stay hidden across the kids' app. Swipe in from the screen edge
+  to show them temporarily.
+- **Game controls** need version 1.8.1 or later on the home server and each child's device.
+  Open **Watching** in KidView Parent or **Home** in the browser dashboard to pause all games.
+  Choose **Kids → device → Game** for an individual pause, daily minutes, extra time today,
+  daily play hours, multiplayer and offline solo play. Pausing games leaves videos available.
+  The existing Watching switch and schedules still apply to both.
+  - The server uses its local clock and resets the allowance and bonus at midnight.
+    Time counts while Play is in front, including its menus. The server grants up to six
+    seconds at a time. Closing the app may count those last few seconds.
+  - Connected devices stop within seconds. Offline devices receive changes on reconnect.
+    Solo play can continue under an existing offline grant until it expires. A daily limit,
+    restricted play hours or turning off offline solo play requires a live connection after sync.
+    Usage reflects connected game time only. Older kids' apps cannot enforce the new solo limits.
 - **Explore from home** by holding a drag to steer, or tap a green sign to follow
   the road. Drag again at any time to take over. Use **Call car** for a longer trip
   and **Park** to get out. Tap a parked car to climb back in.

@@ -1,6 +1,7 @@
 package com.family.kidview
 
 import android.content.Context
+import androidx.core.content.edit
 import com.family.kidview.pier.*
 import coil3.network.NetworkHeaders
 import coil3.network.httpHeaders
@@ -127,6 +128,11 @@ class Api(server: String, val token: String?, context: Context? = null) {
             throw ApiException("That server address doesn't look right.")
         }
         return call(req).optString("token").takeIf { it.isNotBlank() } ?: throw ApiException("Invalid pairing response.")
+    }
+
+    internal suspend fun gameTime(): JSONObject {
+        val request = get("/api/bay/time").newBuilder().post("".toRequestBody()).build()
+        return call(request, quick = true)
     }
 
     internal suspend fun together(p:PlayPose):TeamFrame {
@@ -263,11 +269,25 @@ class Prefs(context: Context) {
     val periodsUntil get() = sp.getLong("periods_until", 0)
     val offPeriods get() = sp.getString("off_periods", null)
     val policyStamp get() = sp.getLong("policy_us", 0)
+    val gameOffline get() = sp.getBoolean("game_offline", false)
+    val gameManaged get() = sp.contains("game_offline")
+
+    fun saveGamePolicy(allow: Boolean, stamp: Long) {
+        synchronized(Prefs::class.java) {
+            if (stamp >= sp.getLong("game_stamp", 0)) {
+                sp.edit {
+                    putBoolean("game_offline", allow)
+                    putLong("game_stamp", stamp)
+                }
+            }
+        }
+    }
     internal val access get() = OfflineAccess(policyStamp / 1_000_000, sp.getLong("offline_until", 0), periodsUntil,
         sp.getLong("received", 0), sp.getLong("elapsed", 0), sp.getInt("boot", -1),
         sp.getStringSet("offline_ids", null).orEmpty())
 
     fun applyPolicy(o: JSONObject, boot: Int) {
+        if (o.has("game_offline")) saveGamePolicy(o.optBoolean("game_offline"), o.optLong("policy_us"))
         val list = o.optJSONArray("offline_ids") ?: JSONArray()
         val ids = buildSet { for (i in 0 until list.length()) list.optString(i).takeIf(::isVideoId)?.let { add(it) } }
         sp.edit().putLong("policy_us", o.optLong("policy_us"))
