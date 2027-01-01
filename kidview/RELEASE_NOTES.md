@@ -3,6 +3,12 @@
 Add a section at the top for each release, headed `## <version>`. When you release, that
 section becomes the release notes families see before they choose to update.
 
+## 1.7.0
+
+Lantern Bay is now one connected world. Walk or drive from your cabin to town and all 64 areas of the Wilds. Drag to steer or tap a green sign to follow the road.
+
+Update your home server first. Keep KidView installed to save your progress.
+
 ## 1.6.0
 
 KidView now includes Lantern Bay, a game alongside the videos in the new Play tab. Update the home server first, then install the Android updates over your existing apps to keep pairing and downloads.
