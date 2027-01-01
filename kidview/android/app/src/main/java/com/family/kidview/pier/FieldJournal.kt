@@ -20,7 +20,8 @@ internal class FieldJournal(b:BayGame):PocketPlay(b,662f,440f) {
         drag>10 && page>0 -> page-1
         else -> page
     }
-    override val hint get()="Swipe the paper or tap a corner to turn the page.   ${page+1} / $entries"
+    override val hint get()=if(page==3) "Tap a picnic pal to visit, or swipe to turn the page.   ${page+1} / $entries"
+        else "Swipe the paper or tap a corner to turn the page.   ${page+1} / $entries"
     override fun tick(dt:Float) {
         super.tick(dt)
         turn=min(1f,turn+dt*3.8f)
@@ -127,6 +128,9 @@ internal class FieldJournal(b:BayGame):PocketPlay(b,662f,440f) {
         fun heading(s:String,x:Int=155) { text(s,x,-144,fitText(s,28,265f),0x135d57) }
         fun go(s:String) { pill(s,action.x,action.y,227,53,0x196c60) }
         fun lineAt(s:String,x:Int,y:Int) { text(s,x,y,fitText(s,22,256f),INK) }
+        fun count(value:Int,label:String,y:Int) {
+            lineAt(if(value==1) "1 $label" else "$value ${label}s",-155,y)
+        }
         fun note(s:String,x:Int,top:Int,bottom:Int) { paragraph(s,x,top,bottom,254f,23) }
         when(i) {
             0 -> {
@@ -155,8 +159,8 @@ internal class FieldJournal(b:BayGame):PocketPlay(b,662f,440f) {
                 val who=n ?: plan?.owner ?: town[Place.HOME]
                 heading("Town projects",-155);heading(who.name)
                 at(-155,-7,0.95f) { person(who.person,t,posed=true) }
-                lineAt("${town.active.size} open favors",-155,45)
-                lineAt("${town.chats.active.size} plans",-155,79)
+                count(town.active.size,"open favor",45)
+                count(town.chats.active.size,"plan",79)
                 lineAt("${town.stamps.countOneBits()} / 6 event stamps",-155,113)
                 note(when {
                     n!=null -> "${n.title}. ${town.clue(n)}"
@@ -212,7 +216,7 @@ internal class FieldJournal(b:BayGame):PocketPlay(b,662f,440f) {
                 if(n!=null) {
                     at(-155,-10) { person(n.person,t,posed=true) }
                     lineAt(n.name,-155,27)
-                    lineAt("${n.outingCount} outings",-155,70)
+                    count(n.outingCount,"outing",70)
                     lineAt("${pals.size} / 15 friends",-155,112)
                     for((j,plan) in Hangout.entries.withIndex())
                         at(93+(j%2)*122,-68+(j/2)*94,0.71f) { sticker(plan,n,n.hasSticker(plan)) }
