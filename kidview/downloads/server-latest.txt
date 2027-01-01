@@ -1,1 +1,1 @@
-1.7.0/kidview-server-1.7.0.tar.gz 7bb59c5eea1bfe74459004e36590c0efb1506aeedae5fca21243b655ab5164eb
+1.8.0/kidview-server-1.8.0.tar.gz d69b1d4c4c529a790b6b8007530542f8bcefc6bacda7f91d61c444e4d2ed746c
