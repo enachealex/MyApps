@@ -69,7 +69,7 @@ every family, who each choose when to install it.
 - **Backpack** opens when you tap the orange bag by the coin count or on Moss's back.
   Pull an item out of its labeled pocket. Tap the orange bag to switch items, or touch
   the ground outside the item to put it down and walk away.
-  - **Map** unfolds to show the trails, West Bay and East Bay. Swipe the paper or tap
+  - **Map** unfolds to show the trails, West Bay, East Bay and the Wilds. Swipe the paper or tap
     a tab to change regions. Drag the red pin onto a destination, or tap its picture.
     Gold marks your location. The bottom of each town sheet has five shortcuts.
   - **Journal** opens where you left your bookmark. Swipe either way or tap a corner
@@ -77,6 +77,18 @@ every family, who each choose when to install it.
     see the fish, finds, medals and friendship stickers you've collected.
   - **Phone** holds the town directory. Tap a neighbor to visit them, or call once
     you've become friends. This toy phone only reaches characters inside the game.
+- **The Wilds** span 64 connected outdoor areas in eight regions. Each area is as
+  large as Cedar Hollow. Follow the sign north of the vegetable patch in Honeyfield,
+  or drag the map out of the backpack and tap **Wilds**. Choose a region and drop
+  the pin on a landmark. For distant stops the shuttle leaves you on the path.
+  - Follow the dirt roads on foot or ride a trail bike after passing the driving test.
+    The world scrolls continuously across the region boundaries. Take a friend or pet along.
+  - Tap the gold star or **Trail** to approach a landmark. Spin a mill, follow a
+    bird through a lens, mend a jetty or try one of the other tasks. Each stamp pays
+    once. Finishing a region earns extra coins. Revisit a flag for food and fuel.
+  - Flip to the last journal spread to see your passport. Dots show places visited
+    and stars show activities completed. Tap a region to open its map. Tapping
+    **Wilds** again returns to the eight-region overview.
 - **Cedar Hollow and the trails** share your coins, pets, food, day and clothing with town.
   Tap the picnic basket, open the orange backpack and drag the snack onto Moss.
   Try the coat rack or stop in the fern bush to

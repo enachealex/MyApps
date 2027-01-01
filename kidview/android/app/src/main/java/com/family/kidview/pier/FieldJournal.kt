@@ -8,7 +8,7 @@ internal class FieldJournal(b:BayGame):PocketPlay(b,662f,440f) {
     private val l=b.life
     private val w=b.wild
     private val town=b.town
-    private val entries=7
+    private val entries=8
     var page=b.bookmark.takeIf { it in 0 until entries } ?: if(w.zone==null) 1 else 0
         private set
     private var previous=page
@@ -20,7 +20,8 @@ internal class FieldJournal(b:BayGame):PocketPlay(b,662f,440f) {
         drag>10 && page>0 -> page-1
         else -> page
     }
-    override val hint get()=if(page==3) "Tap a picnic pal to visit, or swipe to turn the page.   ${page+1} / $entries"
+    override val hint get()=if(page==7) "Tap a region to unfold its map.   8 / 8"
+        else if(page==3) "Tap a picnic pal to visit, or swipe to turn the page.   ${page+1} / $entries"
         else "Swipe the paper or tap a corner to turn the page.   ${page+1} / $entries"
     override fun tick(dt:Float) {
         super.tick(dt)
@@ -52,6 +53,17 @@ internal class FieldJournal(b:BayGame):PocketPlay(b,662f,440f) {
                 w.leave()
                 if(l.room!=null) bay.leaveRoom()
                 bay.visit(friend.meeting)
+            }
+        } else if(page==7) {
+            val district=RangeLand.entries.firstOrNull {
+                val x=if(it.ordinal%2==0) -155 else 155
+                abs(end.x-x)<135 && abs(end.y-(-85+it.ordinal/2*65))<31
+            } ?: return
+            leave {
+                bay.unpack(PocketItem.MAP)
+                (bay.play as? PaperMap)?.let { map ->
+                    map.showRegion(district)
+                }
             }
         } else if(abs(end.x-action.x)<128 && abs(end.y-action.y)<37) {
             when(page) {
@@ -226,6 +238,23 @@ internal class FieldJournal(b:BayGame):PocketPlay(b,662f,440f) {
                     note("Call a friend for fishing, camping, a drive or a game at home.",155,-90,66)
                 }
                 go("Open phone")
+            }
+            7 -> {
+                val survey=w.wilds
+                heading("Wilds passport",-155);heading("${survey.count} / 64 stamps")
+                for(r in RangeLand.entries) {
+                    val x=if(r.ordinal%2==0) -155 else 155
+                    val y=-85+r.ordinal/2*65
+                    text(r.title,x,y-7,22,r.ink)
+                    for((index,s) in survey.sitesIn(r).withIndex()) {
+                        val sx=x-98+index*28
+                        if(survey.done(s)) star(sx,y+15,12,0xe99413)
+                        else {
+                            ring(sx,y+15,9,2,r.ink)
+                            if(survey.known(s)) dot(sx,y+15,5,r.ink)
+                        }
+                    }
+                }
             }
         }
     }

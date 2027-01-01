@@ -231,8 +231,8 @@ internal class PierScene(context: Context) : View(context) {
                 centerY=look.y-44
                 scale=min(w/(if(it.aiming) 1550 else 960),h/(if(it.aiming) 1120 else 765))
             }
-            tx=camera(centerX,w,1800f)
-            ty=camera(centerY,h,1200f)
+            tx=camera(centerX,w,wild.width.toFloat())
+            ty=camera(centerY,h,wild.height.toFloat())
         } else if(area!=null) {
             val p=world.life.outing.pos
             if(area==Room.SEA) {

@@ -17,7 +17,8 @@ internal enum class Zone(val title:String,val ground:Int,val top:Int) {
     MEADOW("Honeyfield",0xd3c773,0xa0b45b), ALPINE("Cloud Pass",0xe2ece2,0x96b9bd),
     BAY("Otter Island",0xf0d49a,0xc88d53), GROTTO("Echo Cavern",0x63545b,0x473c4c),
     CANAL("Storm Drains",0x808d7e,0x495757), REEF("Glass Reef",0x267f89,0x154861),
-    FLAT("Loft apartment",0xc78659,0x9e5741);
+    FLAT("Loft apartment",0xc78659,0x9e5741),
+    WILDS("The Wilds",0x96b777,0x799c65);
     val indoors get()=this==GROTTO || this==CANAL || this==FLAT
     val water get()=this==REEF || this==BAY
     val objects by lazy { Thing.entries.filter { it.z==this } }
@@ -120,14 +121,17 @@ internal enum class Thing(val z:Zone,x:Int,y:Int,val icon:Shape,val label:String
     NAP(Zone.FLAT,1476,784,Shape.BED,"Sleep"),
     EXIT(Zone.FLAT,535,936,Shape.PATH,"Old Mill"),
     FARM_ROAD(Zone.TOWN,1673,642,Shape.PATH,"Honeyfield"),
-    MILL_ROAD(Zone.MEADOW,1602,951,Shape.PATH,"Old Mill");
+    MILL_ROAD(Zone.MEADOW,1602,951,Shape.PATH,"Old Mill"),
+    WILDS_GATE(Zone.MEADOW,898,207,Shape.PATH,"The Wilds"),
+    WILDS_EXIT(Zone.WILDS,280,5410,Shape.PATH,"Honeyfield");
 
     val pos=Spot(x.toFloat(),y.toFloat())
     val approach=Spot(pos.x+if(pos.x>1000) -66 else 66,pos.y+52)
     val destination get()=when(this) {
         FOREST,MEADOW_EXIT,PASS_EXIT,BAY_EXIT,CAVE_EXIT -> Zone.PINES
         VILLAGE,DRAIN_EXIT,EXIT,MILL_ROAD -> Zone.TOWN
-        BRIDGE,FARM_ROAD -> Zone.MEADOW
+        BRIDGE,FARM_ROAD,WILDS_EXIT -> Zone.MEADOW
+        WILDS_GATE -> Zone.WILDS
         PEAK -> Zone.ALPINE
         BOAT,UP -> Zone.BAY
         MINE,DRAIN_CAVE -> Zone.GROTTO

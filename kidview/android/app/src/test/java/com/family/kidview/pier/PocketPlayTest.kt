@@ -69,6 +69,20 @@ class PocketPlayTest {
         assertEquals(Room.FIELD,b.life.room)
     }
 
+    @Test fun tappingTheBottomLandmarkLabelDoesNotSelectARoomShortcut() {
+        for(place in listOf(Place.LAKE,Place.BEACON)) {
+            val b=BayGame(PierGame())
+            b.pull(PocketItem.MAP)
+            val map=b.play as PaperMap
+            map.drag(map.tab(if(place.east) Sheet.EAST else Sheet.WEST))
+            val icon=map.point(place)
+            map.drag(Spot(icon.x,icon.y+39))
+            repeat(1800) { b.step(0.033f) }
+            assertEquals(place,b.district)
+            assertEquals(if(place.east) Room.TOWER else null,b.life.room)
+        }
+    }
+
     @Test fun turnedPagesSaveButCancelledSwipeAndStrayTouchesDoNot() {
         val b=BayGame(PierGame())
         b.wild.enter(Zone.PINES)
@@ -79,14 +93,14 @@ class PocketPlayTest {
         assertEquals(0,book.page)
         book.drag(z,a)
         assertEquals(0,book.page)
-        repeat(7) { book.drag(a,z) }
-        assertEquals(6,book.page)
+        repeat(9) { book.drag(a,z) }
+        assertEquals(7,book.page)
         book.drag(Spot(-277f,157f))
         val saved=BayGame(PierGame(),b.snapshot())
         saved.pull(PocketItem.BOOK)
         val again=saved.play as FieldJournal
-        assertEquals(5,again.page)
-        repeat(4) { again.drag(z,a) }
+        assertEquals(6,again.page)
+        repeat(5) { again.drag(z,a) }
         assertEquals(1,again.page)
         again.drag(again.action)
         repeat(500) { saved.step(0.033f) }

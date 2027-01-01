@@ -61,6 +61,11 @@ class KidViewTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual({"peers": []}, (await visit(self.auth)).json())
         self.assertEqual({"peers": []}, (await visit(other, zone=1)).json())
         self.assertEqual({"peers": [point]}, (await visit(other)).json())
+        self.assertEqual(400, (await visit(other, x=1801)).status_code)
+        self.assertEqual(400, (await visit(other, zone=9, y=9601)).status_code)
+        self.assertEqual(400, (await visit(other, zone=9, x=14401)).status_code)
+        self.assertEqual({"peers": []}, (await visit(other, zone=9, x=14390, y=9460)).json())
+        self.assertEqual({"peers": [point]}, (await visit(other)).json())
         seen, pos = app._explorers[self.device]
         app._explorers[self.device] = (seen - 5, pos)
         self.assertEqual({"peers": []}, (await visit(other)).json())

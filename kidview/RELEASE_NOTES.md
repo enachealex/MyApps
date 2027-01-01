@@ -9,6 +9,7 @@ KidView now includes Lantern Bay, a game alongside the videos in the new Play ta
 
 - Explore the woods and town as Moss. Make friends, do jobs, care for a pet and fix up a cabin.
 - Tap the orange backpack and drag out the map, journal or phone. Place a pin to travel and turn the journal pages to follow clues.
+- Open Wilds on the map to explore 64 connected outdoor areas. Find a landmark, try its activity and collect a stamp in the back of the journal.
 - Earn three hearts with a neighbor, then call them to go fishing, camp, take a drive or play at home. Calls stay inside the game and use no real contacts.
 - Play follows your family's watching schedule. Progress stays on the device. Optional shared exploration lets paired players on the same home server see each other and wave on the trails.
 - To return to videos, pause the game and choose Back to KidView videos.

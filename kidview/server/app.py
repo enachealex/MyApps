@@ -213,7 +213,9 @@ _explorers_lock = threading.Lock()
 def bay_presence(body: dict, dev: dict = Depends(kid)):
     if not schedule.status(store.rules_for(dev["id"]), datetime.now())["on"]:
         raise HTTPException(403, "Play time is paused")
-    limits = {"zone": 8, "x": 1800, "y": 1200, "wave": 1}
+    # The Wilds are a single continuous eight-by-eight landscape.
+    span = 8 if body.get("zone") == 9 else 1
+    limits = {"zone": 9, "x": 1800 * span, "y": 1200 * span, "wave": 1}
     if body.keys() != limits.keys() or any(
             type(body[key]) is not int or not 0 <= body[key] <= limit for key, limit in limits.items()):
         raise HTTPException(400, "Invalid game position")

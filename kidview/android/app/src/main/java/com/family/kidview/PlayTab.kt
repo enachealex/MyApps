@@ -90,6 +90,7 @@ private fun LanternBay(api: Api, active: Boolean, onVideos:()->Unit) {
     }
     val wild=bay.wild
     var zone by remember { mutableStateOf(wild.zone) }
+    var wildSite by remember { mutableStateOf<WildSite?>(null) }
     var course by remember { mutableStateOf(wild.course) }
     var ride by remember { mutableStateOf(wild.vehicle) }
     var hearts by remember { mutableIntStateOf(wild.health) }
@@ -135,6 +136,7 @@ private fun LanternBay(api: Api, active: Boolean, onVideos:()->Unit) {
         hands=bay.play
         challenge=wild.challenge
         zone=wild.zone
+        wildSite=if(zone==Zone.WILDS) wild.wilds.current else null
         course=wild.course
         ride=wild.vehicle
         fullness=wild.hunger.toInt()/20
@@ -277,7 +279,7 @@ private fun LanternBay(api: Api, active: Boolean, onVideos:()->Unit) {
             if(talk==null) Column(Modifier.widthIn(max=if(narrow) 116.dp else 225.dp).clip(RoundedCornerShape(19.dp)).background(panelColor)
                 .clickable(enabled=!beach && hands==null && course==null) { if(challenge) show(Panel.JOBS) else openPack() }
                 .padding(horizontal=14.dp,vertical=6.dp)) {
-                Text(if(challenge) wild.shift?.title.orEmpty() else if(beach) "Pebble Pier" else course?.sport?.title ?: zone?.title ?: room?.title ?: district.title,
+                Text(if(challenge) wild.shift?.title.orEmpty() else if(beach) "Pebble Pier" else course?.sport?.title ?: wildSite?.title ?: zone?.title ?: room?.title ?: district.title,
                     color=Foam,fontSize=16.sp,lineHeight=18.sp,fontWeight=FontWeight.Black,
                     maxLines=1,overflow=TextOverflow.Ellipsis)
                 Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)) {
@@ -373,9 +375,11 @@ private fun LanternBay(api: Api, active: Boolean, onVideos:()->Unit) {
                     woods -> {
                         if(ride!=null) FieldButton("Park",false) { depart { wild.vehicle=null } }
                         else FieldButton(if(sneaking) "Walk" else "Sneak",sneaking) { bay.field.toggleQuiet(); updateHud() }
+                        if(zone==Zone.WILDS && ride==null && wild.license && wild.fuel>0)
+                            FieldButton("Ride",false) { depart { wild.stop();wild.vehicle=Vehicle.BIKE } }
                         Spacer(Modifier.weight(1f))
-                        if(!challenge) DockButton(if(wild.shift!=null) "Work" else if(wild.goal!=null) "★  Clue" else "Journal") {
-                            if(wild.shift!=null || wild.goal!=null) wild.follow() else openPack()
+                        if(!challenge) DockButton(if(zone==Zone.WILDS) if(wild.wilds.count==64) "Gate" else "★  Trail" else if(wild.shift!=null) "Work" else if(wild.goal!=null) "★  Clue" else "Journal") {
+                            if(zone==Zone.WILDS || wild.shift!=null || wild.goal!=null) wild.follow() else openPack()
                         }
                     }
                     beach -> DockButton("To town") { bay.ferry(false); show(null) }
@@ -587,7 +591,7 @@ private class PierSounds(context: Context) {
         val driving=b.driving!=null || w.vehicle!=null
         val next=when {
             driving && moving -> engine
-            w.zone==Zone.PINES || inside==Room.CAMP -> forest
+            w.zone==Zone.PINES || w.zone==Zone.WILDS || inside==Room.CAMP -> forest
             else -> 0
         }
         if(sound!=next || loop==0 && next!=0) {

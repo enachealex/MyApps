@@ -15,6 +15,11 @@ internal class ValleyLandscape {
     private val ground by lazy { createBitmap(1800,1200,Bitmap.Config.RGB_565) }
     fun paint(a:PierArt,w:Wilderness)=with(a) {
         val z=w.zone ?: return@with
+        if(z==Zone.WILDS) {
+            wildTerrain(w)
+            scenery(w,z)
+            return@with
+        }
         val k=z.ordinal*100+w.season.ordinal*10+w.decor
         if(key!=k) {
             PierArt(Canvas(ground)).land(w,z)
@@ -239,7 +244,7 @@ private fun PierArt.scenery(w:Wilderness,z:Zone) {
     val job=w.localJob
     fun foreground(o:Thing)=(o.icon==Shape.HOUSE || o.icon==Shape.TENT) && p.y<o.pos.y &&
         (job==null || job.site.center.distance(o.pos)>344)
-    groundLife(w,z)
+    if(z!=Zone.WILDS) groundLife(w,z)
     if(z.water) {
         for(i in 0..30) {
             val x=(i*127+t*22)%1840
@@ -310,7 +315,7 @@ private fun PierArt.scenery(w:Wilderness,z:Zone) {
     }
     if(game!=null) sport(w,game)
     if(w.bay.evening && z!=Zone.FLAT) {
-        box(0,0,1800,1200,0,0x292244,90)
+        box(0,0,w.width,w.height,0,0x292244,90)
         for(i in 0..37) dot((i*183)%1800,(i*53)%1200+sin(t+i)*11,4,GOLD,160)
         dot(p.x,p.y,if(w.owns and 8!=0) 202 else 118,0xffdd87,41)
     }
@@ -357,9 +362,9 @@ private fun PierArt.scenery(w:Wilderness,z:Zone) {
                 if(w.pos.distance(s.at)<157) at(0,-71,0.78f) { plaque(s.job.title,true) }
             }
         }
-        overstory(w,z)
+        if(z!=Zone.WILDS) overstory(w,z)
     }
-    if(w.winter) for(i in 0..96) dot((i*127+t*27)%1810,(i*191+t*54)%1210,3+i%4,WHITE,160)
+    if(w.winter) for(i in 0..96) dot((p.x/1800).toInt()*1800+(i*127+t*27)%1810,(p.y/1200).toInt()*1200+(i*191+t*54)%1210,3+i%4,WHITE,160)
     if(z==Zone.PINES && w.season==Season.LEAVES) for(i in 0..23) at((i*941+t*26+sin(i+t)*32)%1800,
         (i*117+t*43)%1200,angle=sin(i+t)*90) { oval(0,0,9,4,if(i%2==0) 0xc87831 else 0xfdd570,186) }
 }
