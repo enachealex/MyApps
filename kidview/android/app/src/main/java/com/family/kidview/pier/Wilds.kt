@@ -45,7 +45,34 @@ internal class WildSite(val id:Int,val title:String,val task:Survey) {
     val post=Spot(fork.x+if(id%3==0) -231 else 231,fork.y-128)
     val stand=Spot(post.x-95,post.y+115)
     val lane=Spot(fork.x, fork.y+89)
-    val pool=Spot(fork.x+if(id%3==0) 362 else -362,fork.y+237)
+    val town=Waypost(Spot(fork.x+127,fork.y+123),"Town",
+        if(row==7) -1 else 0, if(row<7 || col==0) 1 else 0)
+
+    // Navigation follows the same eight segments that are painted on screen.
+    private fun roadTo(next:WildSite,side:Int):List<Spot> {
+        val dx=next.fork.x-fork.x
+        val dy=next.fork.y-fork.y
+        return List(8) { i ->
+            val p=(i+1)/8f
+            val wave=side*0.082f*sin(p*PI.toFloat()*2)
+            Spot(fork.x+dx*p-dy*wave,fork.y+dy*p+dx*wave)
+        }
+    }
+    val east by lazy { if(col==7) emptyList() else roadTo(Wilds.cell(col+1,row),1) }
+    val south by lazy { if(row==7) emptyList() else roadTo(Wilds.cell(col,row+1),-1) }
+    fun routeToTown()=buildList {
+        add(fork)
+        for(y in row until 7) addAll(Wilds.cell(col,y).south)
+        for(x in col-1 downTo 0) {
+            val junction=Wilds.cell(x,7)
+            for(i in 6 downTo 0) add(junction.east[i])
+            add(junction.fork)
+        }
+    }
+    // The eastbound roads bend down after a fork. Keep the pond on the
+    // opposite side, and north of the three approach roads at Gull Rock.
+    val pool=Spot(max(x+295f,fork.x-362),
+        if(col==0 && row==7) fork.y-289 else min(y+956f,fork.y+286))
     val radius=if(land==RangeLand.SHORE || land==RangeLand.MARSH) 233 else 160
     fun wet(p:Spot)=hypot(p.x-pool.x,(p.y-pool.y)*1.58f)<radius-8
 }

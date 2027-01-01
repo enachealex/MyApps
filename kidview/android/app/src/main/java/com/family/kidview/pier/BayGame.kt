@@ -37,6 +37,21 @@ internal class BayGame(val pier: PierGame, data: String? = null) {
         private set
     var selected = Ride.entries.find { it.name == fields["selected"] } ?: Ride.BUG
         private set
+    // Only cars parked off the town map need an extra address.
+    val parked=buildMap<Ride,Parked> {
+        for(car in Ride.entries) {
+            val bits=fields["trail_${car.name}"]?.split(',') ?: continue
+            val z=Zone.entries.firstOrNull { it.name==bits.first() && it.outside } ?: continue
+            val area=WorldRoads.land(z) ?: continue
+            val x=bits.getOrNull(1)?.toFloatOrNull() ?: continue
+            val y=bits.getOrNull(2)?.toFloatOrNull() ?: continue
+            if(x in 0f..area.width.toFloat() && y in 0f..area.height.toFloat() && car!=driving)
+                put(car,Parked(z,Spot(x,y)))
+        }
+    }.toMutableMap()
+    private var trailDoor=fields["cabinTrail"]=="1"
+    private var streetExit:RoadEnd?=null
+    private var crossing:Crossing?=null
     var heading = number("heading").toFloat()
         private set
     var speed = 0f
@@ -104,8 +119,10 @@ internal class BayGame(val pier: PierGame, data: String? = null) {
     val district get() = BayMap.district(player)
     val near get() = district.takeIf { it.point.distance(player) < 234 }
     val nextUpgrade get() = additions.getOrNull(level)
-    val carNearby get() = Ride.entries.minBy { rides.getValue(it).distance(player) }
-        .takeIf { rides.getValue(it).distance(player) < 245 }
+    val carNearby get() = Ride.entries.filterNot { it in parked }.minByOrNull { rides.getValue(it).distance(player) }
+        ?.takeIf { rides.getValue(it).distance(player) < 245 }
+    val trailCarNearby get()=parked.entries.filter { it.value.zone==wild.zone && it.value.point.distance(wild.pos)<228 }
+        .minByOrNull { it.value.point.distance(wild.pos) }?.key
 
     init {
         friends.placeFriend(0f,true)
@@ -123,12 +140,13 @@ internal class BayGame(val pier: PierGame, data: String? = null) {
 
     fun snapshot(): String {
         fun Spot.save() = "$x,$y"
-        return listOf("bookmark=$bookmark","coins=$coins","level=$level","paint=$paint","evening=${if (evening) 1 else 0}",
+        return listOf("roads=1","cabinTrail=${if(trailDoor) 1 else 0}","bookmark=$bookmark","coins=$coins","level=$level","paint=$paint","evening=${if (evening) 1 else 0}",
             "pip=${if (moss) 0 else 1}","beach=${if (atPier) 1 else 0}","player=${player.save()}",
             "driving=${driving?.name}","selected=${selected.name}","heading=${heading.roundToInt()}",
             "badges=$badges","jobs=$jobs","fish=$fish","best=$bestLap","lap=${(lapTime*1000).toInt()}",
             "job=${job?.name}","leg=$leg","run=$run","lanterns=$lanterns",life.snapshot(),field.snapshot(),town.snapshot(),wild.snapshot()).plus(
-            rides.map { (car, p) -> "${car.name}=${p.save()}" }).joinToString(";")
+            rides.map { (car, p) -> "${car.name}=${p.save()}" }).plus(
+            parked.map { (car,at) -> "trail_${car.name}=${at.zone.name},${at.point.save()}" }).joinToString(";")
     }
 
     fun say(s: String) {
@@ -182,7 +200,9 @@ internal class BayGame(val pier: PierGame, data: String? = null) {
     }
 
     fun ferry(board: Boolean) {
-        if (board && near != Place.FERRY) return
+        val fromQuay=board && life.room==Room.DOCK
+        if (board && !fromQuay && near != Place.FERRY) return
+        if(fromQuay) pier.land()
         if(board && life.room!=null) leaveRoom()
         stop()
         atPier = board
@@ -211,6 +231,8 @@ internal class BayGame(val pier: PierGame, data: String? = null) {
         doorway=null
         meet=null
         steering = null
+        streetExit=null
+        crossing=null
         destination = null
         route.clear()
         boarding = null
@@ -220,7 +242,21 @@ internal class BayGame(val pier: PierGame, data: String? = null) {
     }
 
     fun drive(car: Ride) {
+        if(wild.zone?.outside==true) {
+            if(wild.challenge || wild.course!=null) return
+            stop()
+            wild.vehicle=null
+            wild.sitting=false
+            parked.remove(car)
+            driving=car
+            selected=car
+            wild.heading=if(wild.face>0) 0f else 180f
+            say("${car.title} • Follow the signs or drag to steer")
+            cue?.invoke(Cue.PICKUP)
+            return
+        }
         wild.leave()
+        parked.remove(car)
         if(life.room!=null) leaveRoom()
         stop()
         field.enter()
@@ -237,6 +273,7 @@ internal class BayGame(val pier: PierGame, data: String? = null) {
     fun park() {
         val car = driving ?: return
         stop()
+        if(wild.zone!=null) { parkOnTrail();return }
         clearSpace(car)
         driving = null
         rides[car] = BayMap.parking(player) { p ->
@@ -248,6 +285,27 @@ internal class BayGame(val pier: PierGame, data: String? = null) {
         life.resetPet()
         say("On foot • Tap a car to drive")
         cue?.invoke(Cue.KICK)
+    }
+
+    fun parkOnTrail() {
+        val car=driving ?: return
+        val z=wild.zone ?: return
+        val p=wild.pos
+        val options=listOf(Spot(p.x-147,p.y),Spot(p.x+147,p.y),Spot(p.x,p.y+125),Spot(p.x,p.y-125),
+            Spot(p.x-141,p.y+96),Spot(p.x+141,p.y+96),Spot(p.x-141,p.y-96),Spot(p.x+141,p.y-96))
+            .filter { q -> q.x in 79f..wild.width-79f && q.y in 85f..wild.height-55f &&
+                z.walls.none { it.contains(q) } && parked.values.none { it.zone==z && it.point.distance(q)<134 } }
+        val spot=options.firstOrNull { q ->
+            z.objects.none { abs(it.pos.x-q.x)<160 && q.y-it.pos.y in -117f..65f } &&
+                when(z) {
+                    Zone.WILDS -> q.x>184 && q.y<wild.height-125 && !Wilds.at(q).wet(q) &&
+                        Wilds.at(q).town.post.distance(q)>133
+                    Zone.BAY -> q.y<wild.shore(q.x)
+                    else -> true
+                }
+        }
+        parked[car]=Parked(z,spot ?: options.firstOrNull() ?: p)
+        driving=null
     }
 
     private fun clearSpace(car: Ride) {
@@ -264,7 +322,53 @@ internal class BayGame(val pier: PierGame, data: String? = null) {
 
     fun toggleRide() {
         if (driving != null) park()
-        else drive(carNearby ?: selected)
+        else drive((if(wild.zone==null) carNearby else trailCarNearby) ?: selected)
+    }
+
+    // Crossing re-bases the actor without changing their world position. Keep
+    // the heading and passengers, even if the next frame is a steering frame.
+    fun cross(next:Land,at:Spot) {
+        val before=wild.zone
+        val oldHeading=if(before==null) heading else wild.heading
+        val oldFace=if(before==null) face else wild.face
+        val oldStride=if(before==null) stride else wild.stride
+        val velocity=speed
+        val transport=wild.vehicle
+        stop()
+        wild.leave(crossing=true)
+        field.enter()
+        if(next.zone==null) {
+            player=at
+            heading=(oldHeading+360)%360
+            speed=velocity
+            face=oldFace
+            stride=oldStride
+            driving?.let { rides[it]=player }
+            buddy=Spot(player.x-82,player.y)
+            friends.placeFriend(0f,true)
+            life.resetPet()
+            say(if(transport!=null) "Trail ride parked • Walk or call your car" else district.title)
+        } else {
+            wild.join(next.zone,at,transport)
+            wild.heading=oldHeading
+            wild.face=oldFace
+            wild.stride=oldStride
+            say(next.zone.title)
+        }
+    }
+
+    fun continueAcross():Boolean {
+        val trip=crossing ?: return false
+        if(here.distance(trip.edge)>1) return false
+        cross(trip.to,trip.start)
+        if(trip.to.zone==null) visit(trip.target) else wild.walkTo(trip.target)
+        return true
+    }
+
+    fun crossSign(end:RoadEnd) {
+        cross(end.next,end.across(end.edge))
+        val arrival=end.across(end.inside(-154f))
+        if(end.next.zone==null) visit(arrival) else wild.walkTo(arrival)
     }
 
     fun visit(spot: Spot) {
@@ -281,9 +385,12 @@ internal class BayGame(val pier: PierGame, data: String? = null) {
     }
 
     fun leaveRoom() {
+        val back=trailDoor && life.room==Room.CABIN
+        trailDoor=false
         enteredFrom=life.room
         stop()
         life.outing.enter(null)
+        if(back) wild.join(Zone.PINES,Thing.CABIN.approach,null)
     }
 
     fun goInside(r: Room) {
@@ -300,6 +407,7 @@ internal class BayGame(val pier: PierGame, data: String? = null) {
         if(wild.zone!=Zone.PINES) return
         wild.leave()
         player=Room.CABIN.step
+        trailDoor=true
         enterOnFoot(Room.CABIN)
     }
 
@@ -364,8 +472,26 @@ internal class BayGame(val pier: PierGame, data: String? = null) {
     }
 
     fun tap(p: Spot) {
+        if(!atPier && life.room==null && wild.course==null && !field.throwing) {
+            WorldRoads.crossing(wild.zone,here,p)?.let { trip ->
+                stop()
+                if(wild.zone==null) visit(trip.edge) else wild.walkTo(trip.edge)
+                crossing=trip
+                return
+            }
+        }
         if(wild.zone!=null) return wild.tap(p)
-        if (atPier) return pier.tap(p)
+        if (atPier) {
+            if(quayFerry.hit(p)) pier.goTo(Spot(124f,quayFerry.post.y)) else pier.tap(p)
+            return
+        }
+        if(life.room==null && !field.throwing) {
+            WorldRoads.at(null).firstOrNull { it.touches(p) || p.y<0 && it.along(p)<164 }?.let {
+                visit(it.edge)
+                streetExit=it
+                return
+            }
+        }
         val place=BayMap.district(p)
         if(life.room==null && !field.throwing && !foundLantern(place) && p.distance(place.lantern)<79) {
             visit(place.lantern)
@@ -391,7 +517,7 @@ internal class BayGame(val pier: PierGame, data: String? = null) {
         }
         // A walker passing behind a parked car should not steal the tap on the car.
         if(life.room==null && driving==null) {
-            val car = Ride.entries.minBy { rides.getValue(it).distance(p) }.takeIf {
+            val car = Ride.entries.filterNot { it in parked }.minByOrNull { rides.getValue(it).distance(p) }?.takeIf {
                 val spot = rides.getValue(it)
                 spot.distance(p)<82f || player.distance(spot)<410f &&
                     abs(p.x-spot.x)<58f && p.y in spot.y-110..spot.y
@@ -425,6 +551,7 @@ internal class BayGame(val pier: PierGame, data: String? = null) {
     }
 
     fun steer(dx: Float, dy: Float) {
+        crossing=null
         if(wild.zone!=null) return wild.steer(dx,dy)
         if (atPier) return pier.steer(dx,dy)
         if (life.room!=null) return life.outing.steer(dx,dy)
@@ -432,6 +559,7 @@ internal class BayGame(val pier: PierGame, data: String? = null) {
         if (d < 1f) return stop()
         boarding = null
         route.clear()
+        streetExit=null
         steering = Spot(dx/d, dy/d)
     }
 
@@ -476,6 +604,11 @@ internal class BayGame(val pier: PierGame, data: String? = null) {
     fun step(dt: Float) {
         if (atPier) {
             pier.step(dt)
+            if(pier.walking && pier.player.x<=140 && abs(pier.player.y-quayFerry.post.y)<47) {
+                ferry(false)
+                life.outing.enter(Room.DOCK)
+                return
+            }
             if(!putDown && play==null && pier.ready) {
                 val prop=pier.worn!!
                 val item=when(prop) { Prop.REEL -> Item.PIN; Prop.STAR -> Item.LAMP; Prop.POPCORN -> Item.PARCEL }
@@ -520,6 +653,9 @@ internal class BayGame(val pier: PierGame, data: String? = null) {
             val dir = if (steering != null && car != null) heading * PI.toFloat()/180f else radians
             val next = if (steering == null) player.toward(route.first(),speed*dt)
                 else Spot(player.x + cos(dir)*speed*dt,player.y + sin(dir)*speed*dt)
+            if(steering!=null && next.y<0 && next.x in 74f..BayMap.WIDTH-74f) {
+                WorldRoads.adjacent(WorldRoads.streets,next)?.let { return cross(it,it.local(next)) }
+            }
             player = when {
                 BayMap.open(next) -> next
                 BayMap.open(Spot(old.x,next.y)) -> Spot(old.x,next.y)
@@ -528,6 +664,8 @@ internal class BayGame(val pier: PierGame, data: String? = null) {
             if (car != null) rides[car] = player
             if (steering == null && player == route.first()) route.removeFirst()
             if (steering == null && route.isEmpty()) {
+                if(continueAcross()) return
+                streetExit?.takeIf { player.distance(it.edge)<2 }?.let { return crossSign(it) }
                 speed = 0f
                 boarding?.let { drive(it) }
             }

@@ -94,18 +94,12 @@ private fun PierArt.terrain(place: Place) {
         }
     }
     if (place.row == 0) {
-        box(-760,-600,1520,180,0,0xb5e6f5)
-        for (i in -4..4) {
-            val x = i * 190
-            val y = -532 - random.nextInt(56)
-            poly(0x86abab,x-155,-420,x,y,x+155,-420)
-            poly(0x557b92,x+18,-420,x,y,x+155,-420)
-            poly(WHITE,x-50,y+55,x,y,x+50,y+54,x+9,y+40,x-17,y+55,x-32,y+39)
-        }
-        for (i in -7..7) {
-            val x = i*110
-            oval(x,-413,122,30,ground)
-            at(x,-396,0.42f) { tree(snow) }
+        // Continue the forest down to the first streets, around each northbound road.
+        for(i in -7..7) {
+            val x=i*110
+            if(abs(x-344)<155) continue
+            oval(x,-513,123,84,0x325341,39)
+            at(x,-430+random.nextInt(-48,49),0.55f+random.nextFloat()*0.4f) { tree(snow) }
         }
     }
     repeat(235) {
@@ -120,7 +114,7 @@ private fun PierArt.terrain(place: Place) {
     }
 
     // Through streets meet at the same offsets used by the route planner.
-    val north = if (place.row==0) -390 else -600
+    val north = -600
     val south = if (place.row==2) 257 else 480
     for ((width,color) in listOf(190 to 0xdacba5,166 to 0x63605d,148 to 0x7f7c73)) {
         line(344,north,344,south,width,color)

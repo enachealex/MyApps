@@ -63,6 +63,10 @@ internal class Outing(private val life: BayLife, saved: String?, xy: String?) {
 
     fun tap(p: Spot) {
         val area = room ?: return
+        if(area==Room.CAMP || area==Room.DOCK) {
+            if(townExit.hit(p)) return visit(Spot(townExit.post.x,722f))
+            if(area==Room.DOCK && pierFerry.hit(p)) return visit(Spot(1085f,pierFerry.post.y))
+        }
         if(!area.outdoor && p.y>697 && p.x in 448f..752f) {
             visit(Spot(600f,701f))
             return
@@ -179,6 +183,11 @@ internal class Outing(private val life: BayLife, saved: String?, xy: String?) {
             }
         }
         moving=pos!=old
+        if(moving && (room==Room.CAMP || room==Room.DOCK)) {
+            if(pos.y>=705 && abs(pos.x-townExit.post.x)<63) return life.bay.leaveRoom()
+            if(room==Room.DOCK && pos.x>=1065 && abs(pos.y-pierFerry.post.y)<57) return life.bay.ferry(true)
+        }
+        if(sea && stick!=null && moving && pos.distance(Station.JETTY.pos)<42) return life.dock()
         if(room?.outdoor==false && pos.y>=684f) {
             life.bay.leaveRoom()
             return life.notice("Back outside")

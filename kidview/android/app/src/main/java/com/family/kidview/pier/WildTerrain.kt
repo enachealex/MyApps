@@ -56,10 +56,16 @@ internal fun PierArt.wildTerrain(w:Wilderness) {
             val a=s.fork
             val width=if(border) 125 else 107
             val ink=if(border) 0xba925f else 0xf6dca6
-            if(col<7) scenicRoad(a,Wilds.cell(col+1,row).fork,width,ink,1)
-            if(row<7) scenicRoad(a,Wilds.cell(col,row+1).fork,width-34,ink,-1)
+            if(col<7) scenicRoad(a,s.east,width,ink)
+            if(row<7) scenicRoad(a,s.south,width-34,ink)
             line(a.x,a.y,s.post.x,s.post.y,if(border) 72 else 56,ink)
-            if(s.id==32) line(248,5410,a.x,a.y,width,ink)
+            if(s.row==7 && col==0) {
+                for(end in WorldRoads.at(Zone.WILDS)) {
+                    val p=end.inside(143f)
+                    line(end.edge.x,end.edge.y,p.x,p.y,width,ink)
+                    line(p.x,p.y,a.x,a.y,width,ink)
+                }
+            }
         }
     }
     for(row in row0..row1) for(col in col0..col1) {
@@ -108,6 +114,7 @@ internal fun PierArt.wildTerrain(w:Wilderness) {
             val v=s.y+53+(j*437+s.id*289)%1060+19*cos(t+j)
             dot(u,v,13,GOLD,75);dot(u,v,4,CREAM)
         }
+        waypost(s.town)
         val stamped=wilds.done(s)
         at(s.post.x,s.post.y) {
             oval(0,-7,156,79,0x6f502e,62)
@@ -124,23 +131,17 @@ internal fun PierArt.wildTerrain(w:Wilderness) {
             }
         }
     }
+    if(w.zone!=Zone.WILDS) return
     if(w.swimming) ring(w.pos.x,w.pos.y,45+10*sin(t*6),4,WHITE,138)
     for(track in w.trails.tracks) if(track.age<2.4f)
         oval(track.at.x,track.at.y,7,4,INK,(56*(1-track.age/2.4f)).toInt())
 }
 
-private fun PierArt.scenicRoad(a:Spot,b:Spot,width:Int,tint:Int,side:Int) {
-    val dx=b.x-a.x
-    val dy=b.y-a.y
-    var x=a.x
-    var y=a.y
-    for(j in 1..8) {
-        val p=j/8f
-        val wave=side*0.082f*sin(p*PI.toFloat()*2)
-        val u=a.x+dx*p-dy*wave
-        val v=a.y+dy*p+dx*wave
-        line(x,y,u,v,width,tint)
-        x=u;y=v
+private fun PierArt.scenicRoad(start:Spot,road:List<Spot>,width:Int,tint:Int) {
+    var from=start
+    for(to in road) {
+        line(from.x,from.y,to.x,to.y,width,tint)
+        from=to
     }
 }
 

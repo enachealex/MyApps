@@ -95,6 +95,8 @@ internal fun PierArt.room(l: BayLife) {
         Room.DOCK -> quay(l)
         else -> interior(l)
     }
+    if(r==Room.CAMP || r==Room.DOCK) waypost(townExit)
+    if(r==Room.DOCK) waypost(pierFerry)
     o.dest?.let {
         ring(it.x,it.y,22+4*sin(l.time*7),5,GOLD)
         dot(it.x,it.y,6,CREAM)

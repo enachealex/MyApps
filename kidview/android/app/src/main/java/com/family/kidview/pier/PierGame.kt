@@ -116,6 +116,11 @@ internal class PierGame(save: String? = null) {
     fun found(i: Int) = collected and (1 shl i) != 0
     fun location(prop: Prop) = stalls[(prop.ordinal + night - 1) % stalls.size]
     fun stop() { goal = null; walking = false }
+    fun land() {
+        stop()
+        player=Spot(267f,quayFerry.post.y)
+        turtle=Spot(player.x-82,player.y)
+    }
     fun goTo(spot: Spot) { goal = onSand(spot) }
     fun steer(dx: Float, dy: Float) {
         val length = hypot(dx, dy)

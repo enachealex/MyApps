@@ -19,6 +19,7 @@ internal enum class Zone(val title:String,val ground:Int,val top:Int) {
     CANAL("Storm Drains",0x808d7e,0x495757), REEF("Glass Reef",0x267f89,0x154861),
     FLAT("Loft apartment",0xc78659,0x9e5741),
     WILDS("The Wilds",0x96b777,0x799c65);
+    val outside get()=this==PINES || this==TOWN || this==MEADOW || this==ALPINE || this==BAY || this==WILDS
     val indoors get()=this==GROTTO || this==CANAL || this==FLAT
     val water get()=this==REEF || this==BAY
     val objects by lazy { Thing.entries.filter { it.z==this } }
@@ -31,31 +32,30 @@ internal enum class Shape { DOOR, PATH, BOX, MUSHROOM, BIN, TREE, STUMP, SIGN, P
 /** Physical coordinates serve as both walk targets and drawing anchors. */
 internal enum class Thing(val z:Zone,x:Int,y:Int,val icon:Shape,val label:String) {
     CABIN(Zone.PINES,680,405,Shape.HOUSE,"Cedar Cabin"),
-    ROAD(Zone.PINES,253,611,Shape.PATH,"Lantern Bay"),
+    ROAD(Zone.PINES,981,1035,Shape.PATH,"Lantern Bay"),
     BASKET(Zone.PINES,950,510,Shape.BOX,"Picnic basket"),
     CHAIR(Zone.PINES,472,545,Shape.SEAT,"Sit on the log"),
     BUSH(Zone.PINES,1135,394,Shape.TREE,"Hide"),
     COATS(Zone.PINES,420,314,Shape.CLOTHES,"Change outfit"),
-    CAMP(Zone.PINES,1357,670,Shape.TENT,"Campsite"),
+    CAMP(Zone.PINES,1357,532,Shape.TENT,"Campsite"),
     SLEEP(Zone.PINES,1532,387,Shape.BED,"Bedroll"),
     MAP(Zone.PINES,396,910,Shape.STUMP,"Hollow stump"),
     MOREL(Zone.PINES,838,872,Shape.MUSHROOM,"Honey cap"),
     WOODPECKER(Zone.PINES,238,323,Shape.BIRD,"Woodpecker"),
     MINE(Zone.PINES,1311,204,Shape.DOOR,"Echo Cavern"),
-    BRIDGE(Zone.PINES,1132,1023,Shape.PATH,"Honeyfield"),
-    VILLAGE(Zone.PINES,1647,847,Shape.PATH,"Old Mill"),
-    PEAK(Zone.PINES,843,155,Shape.PATH,"Cloud Pass"),
-    BOAT(Zone.PINES,582,1080,Shape.PATH,"Otter Island"),
+    VILLAGE(Zone.PINES,1672,554,Shape.PATH,"Old Mill"),
+    PEAK(Zone.PINES,966,155,Shape.PATH,"Cloud Pass"),
+    BOAT(Zone.PINES,167,554,Shape.PATH,"Otter Island"),
     GEAR(Zone.PINES,1548,987,Shape.BOX,"Camping kit"),
     VOTE(Zone.PINES,581,916,Shape.PERSON,"Pine council"),
 
-    FOREST(Zone.TOWN,130,595,Shape.PATH,"Cedar Hollow"),
+    FOREST(Zone.TOWN,130,554,Shape.PATH,"Cedar Hollow"),
     FLATS(Zone.TOWN,311,308,Shape.HOUSE,"Loft apartment"),
     DEPOT(Zone.TOWN,1380,297,Shape.TRUCK,"Garage"),
     GAS(Zone.TOWN,1578,474,Shape.MACHINE,"Refill tank"),
     LICENSE(Zone.TOWN,1082,274,Shape.SIGN,"Driving test"),
     PAINT(Zone.TOWN,1608,757,Shape.FLOWER,"Vehicle paint"),
-    SEWER(Zone.TOWN,822,1030,Shape.DOOR,"Storm drains"),
+    SEWER(Zone.TOWN,536,1030,Shape.DOOR,"Storm drains"),
     CLINIC(Zone.TOWN,779,348,Shape.TABLE,"First aid"),
     MARKET(Zone.TOWN,399,812,Shape.TABLE,"Pie stand"),
     AD(Zone.TOWN,968,813,Shape.SIGN,"Advertise"),
@@ -64,7 +64,7 @@ internal enum class Thing(val z:Zone,x:Int,y:Int,val icon:Shape,val label:String
     CALL(Zone.TOWN,746,507,Shape.DEVICE,"Call a friend"),
     WORK(Zone.TOWN,1039,510,Shape.PERSON,"Job board"),
     FEST(Zone.TOWN,1490,997,Shape.GIFT,"Holiday square"),
-    RETURN(Zone.TOWN,526,1075,Shape.PATH,"Lantern Bay"),
+    RETURN(Zone.TOWN,949,1055,Shape.PATH,"Lantern Bay"),
 
     FIELD(Zone.MEADOW,850,636,Shape.CROPS,"Vegetable patch"),
     SEED(Zone.MEADOW,421,477,Shape.BOX,"Seed crate"),
@@ -76,7 +76,7 @@ internal enum class Thing(val z:Zone,x:Int,y:Int,val icon:Shape,val label:String
     TRACTOR(Zone.MEADOW,619,296,Shape.TRUCK,"Borrow tractor"),
     TREAT(Zone.MEADOW,952,961,Shape.GIFT,"Pumpkin trail"),
     LARK(Zone.MEADOW,1527,572,Shape.BIRD,"Skylark"),
-    MEADOW_EXIT(Zone.MEADOW,180,401,Shape.PATH,"Cedar Hollow"),
+    MEADOW_EXIT(Zone.MEADOW,419,1070,Shape.PATH,"Star Hill"),
 
     LODGE(Zone.ALPINE,494,359,Shape.HOUSE,"Winter lodge"),
     SKATES(Zone.ALPINE,1147,727,Shape.BALL,"Ice skating"),
@@ -85,7 +85,7 @@ internal enum class Thing(val z:Zone,x:Int,y:Int,val icon:Shape,val label:String
     OWL(Zone.ALPINE,785,235,Shape.BIRD,"Snow owl"),
     PEAK_MUSH(Zone.ALPINE,450,799,Shape.MUSHROOM,"Frost cap"),
     SLOPE(Zone.ALPINE,1387,921,Shape.PATH,"Ski at Snowcap"),
-    PASS_EXIT(Zone.ALPINE,242,951,Shape.PATH,"Cedar Hollow"),
+    PASS_EXIT(Zone.ALPINE,966,1050,Shape.PATH,"Cedar Hollow"),
 
     BOARD(Zone.BAY,734,782,Shape.WAVE,"Surfing"),
     SKIS(Zone.BAY,1285,695,Shape.WAVE,"Waterskiing"),
@@ -93,8 +93,8 @@ internal enum class Thing(val z:Zone,x:Int,y:Int,val icon:Shape,val label:String
     GULL(Zone.BAY,1209,294,Shape.BIRD,"Tern"),
     PIER(Zone.BAY,901,417,Shape.PERSON,"Waterfront council"),
     PUMP(Zone.BAY,552,453,Shape.DRUM,"Outfall filter"),
-    BAY_EXIT(Zone.BAY,230,660,Shape.PATH,"Cedar Hollow"),
-    PORT(Zone.BAY,1466,555,Shape.PATH,"Lantern Quay"),
+    BAY_EXIT(Zone.BAY,1640,554,Shape.PATH,"Cedar Hollow"),
+    PORT(Zone.BAY,1343,494,Shape.PATH,"Lantern Quay"),
 
     BONE(Zone.GROTTO,445,512,Shape.BONE,"Fossil ribs"),
     SKULL(Zone.GROTTO,1427,708,Shape.BONE,"Fossil jaw"),
@@ -120,17 +120,19 @@ internal enum class Thing(val z:Zone,x:Int,y:Int,val icon:Shape,val label:String
     DRESS(Zone.FLAT,360,427,Shape.CLOTHES,"Change outfit"),
     NAP(Zone.FLAT,1476,784,Shape.BED,"Sleep"),
     EXIT(Zone.FLAT,535,936,Shape.PATH,"Old Mill"),
-    FARM_ROAD(Zone.TOWN,1673,642,Shape.PATH,"Honeyfield"),
-    MILL_ROAD(Zone.MEADOW,1602,951,Shape.PATH,"Old Mill"),
-    WILDS_GATE(Zone.MEADOW,898,207,Shape.PATH,"The Wilds"),
-    WILDS_EXIT(Zone.WILDS,280,5410,Shape.PATH,"Honeyfield");
+    FARM_ROAD(Zone.TOWN,1690,554,Shape.PATH,"Honeyfield"),
+    MILL_ROAD(Zone.MEADOW,158,554,Shape.PATH,"Old Mill"),
+    WILDS_GATE(Zone.MEADOW,1680,554,Shape.PATH,"The Wilds"),
+    WILDS_EXIT(Zone.WILDS,156,8954,Shape.PATH,"Honeyfield"),
+    BLOOM_ROAD(Zone.WILDS,143,9440,Shape.PATH,"Bloom Hill"),
+    KITE_ROAD(Zone.WILDS,1905,9440,Shape.PATH,"Kite Ridge");
 
     val pos=Spot(x.toFloat(),y.toFloat())
     val approach=Spot(pos.x+if(pos.x>1000) -66 else 66,pos.y+52)
     val destination get()=when(this) {
-        FOREST,MEADOW_EXIT,PASS_EXIT,BAY_EXIT,CAVE_EXIT -> Zone.PINES
+        FOREST,PASS_EXIT,BAY_EXIT,CAVE_EXIT -> Zone.PINES
         VILLAGE,DRAIN_EXIT,EXIT,MILL_ROAD -> Zone.TOWN
-        BRIDGE,FARM_ROAD,WILDS_EXIT -> Zone.MEADOW
+        FARM_ROAD,WILDS_EXIT -> Zone.MEADOW
         WILDS_GATE -> Zone.WILDS
         PEAK -> Zone.ALPINE
         BOAT,UP -> Zone.BAY

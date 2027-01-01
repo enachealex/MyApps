@@ -211,6 +211,7 @@ internal class PierScene(context: Context) : View(context) {
             return extent/2 - p.coerceIn(margin, world-margin) * scale
         }
         val wild=world.wild
+        val outdoor=if(area==null && !world.atPier && wild.course==null) WorldRoads.land(wild.zone) else null
         if(wild.zone!=null) {
             scale=max(max(w/1800,h/1200),min(w/972,h/650))
             var centerX=wild.pos.x
@@ -253,6 +254,14 @@ internal class PierScene(context: Context) : View(context) {
             tx = camera(world.player.x,w,BayMap.WIDTH.toFloat())
             ty = camera(world.player.y-32,h,BayMap.HEIGHT.toFloat())
         }
+        if(outdoor!=null && wild.localJob==null) {
+            // Keep the same camera on either side, with the same scale for a
+            // passenger car in town and on a forest road.
+            val p=world.here
+            scale=min(w/876,h/656)*(if(world.driving!=null || wild.vehicle!=null) 0.79f else 1f)
+            tx=w/2-p.x*scale
+            ty=h/2-(p.y-72)*scale
+        }
         world.play?.let { prop ->
             if(prop is Speech) {
                 // Hold the speaker and the player between the bubble and the replies.
@@ -286,8 +295,48 @@ internal class PierScene(context: Context) : View(context) {
         canvas.drawColor(0xff30bace.toInt())
         art.draw(canvas) {
             markers.clear()
+            if(outdoor!=null) {
+                at(tx,ty,scale) {
+                    val cx=(w/2-tx)/scale
+                    val cy=(h/2-ty)/scale
+                    val hw=w/(2*scale)
+                    val hh=h/(2*scale)
+                    for(tile in WorldRoads.lands) {
+                        val dx=tile.x-outdoor.x
+                        val dy=tile.y-outdoor.y
+                        if(cx+hw<dx || cy+hh<dy || cx-hw>dx+tile.width || cy-hh>dy+tile.height) continue
+                        at(dx,dy) {
+                            c.withClip(0f,0f,tile.width.toFloat(),tile.height.toFloat()) {
+                                val z=tile.zone
+                                if(z==null) {
+                                    scenery.paint(art,world,cx-dx,cy-dy,hw,hh)
+                                } else {
+                                    landscape.base(art,wild,z)
+                                }
+                            }
+                        }
+                    }
+                    at(-outdoor.x,-outdoor.y) { borders(wild) }
+                    for(tile in WorldRoads.lands) {
+                        val dx=tile.x-outdoor.x
+                        val dy=tile.y-outdoor.y
+                        if(cx+hw<dx || cy+hh<dy || cx-hw>dx+tile.width || cy-hh>dy+tile.height) continue
+                        at(dx,dy) {
+                            if(tile.zone==null) roadSigns(world,null)
+                            else if(tile!==outdoor) {
+                                c.withClip(0f,0f,tile.width.toFloat(),tile.height.toFloat()) {
+                                    previewRoads(world,tile.zone)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
             if(wild.zone!=null) {
-                at(tx,ty,scale) { landscape.paint(this,wild) }
+                at(tx,ty,scale) {
+                    if(outdoor==null && wild.zone?.outside==true) landscape.base(this,wild,wild.zone!!)
+                    landscape.paint(this,wild)
+                }
                 if(!wild.challenge) wild.objective?.let {
                     val starY=if(wild.jobPos==null) it.y-126 else it.y
                     if(!inFrame(it.x*scale+tx,starY*scale+ty,w,h)) pin(it,null,w,h)
@@ -299,7 +348,6 @@ internal class PierScene(context: Context) : View(context) {
                 else if(next.room==area && world.life.chapter!=Chapter.DONE) pin(next.pos,null,w,h)
             } else if (!world.atPier) {
                 at(tx,ty,scale) {
-                    scenery.paint(this,world,(w/2-tx)/scale,(h/2-ty)/scale,w/(2*scale),h/(2*scale))
                     drawBay(world,w/(2*scale),h/(2*scale))
                 }
                 world.target?.let { pin(it,null,w,h) }
@@ -394,7 +442,7 @@ private fun PierArt.drawBay(world: BayGame, hw:Float, hh:Float) = with(world) {
         prev = point
     }
     route.lastOrNull()?.let { ring(it.x,it.y,24,5,GOLD) }
-    for ((ride, position) in rides) if (driving != ride) at(position.x,position.y) {
+    for ((ride, position) in rides) if (driving != ride && ride !in parked) at(position.x,position.y) {
         car(ride,0f,false,moss,time)
         if (driving == null && player.distance(position) < 155) {
             at(0,-67 + sin(time*4)*4) {
@@ -473,6 +521,7 @@ private fun PierArt.drawBay(world: BayGame, hw:Float, hh:Float) = with(world) {
 
 private fun PierArt.drawWorld(game: PierGame, useMoss: Boolean, inFrame: (Spot) -> Boolean) = with(game) {
     val t = time
+    waypost(quayFerry)
     at(720, 372) {
         if (complete) at(0,0,0.31f) { movie(t) }
         else {

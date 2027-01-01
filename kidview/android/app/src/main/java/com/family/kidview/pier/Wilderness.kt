@@ -8,12 +8,14 @@ internal class Wilderness(val bay:BayGame, read:(String)->String?) {
     private val save=read("wild").orEmpty().split(',')
     private fun n(i:Int,default:Int=0,max:Int=999999)=save.getOrNull(i)?.toIntOrNull()?.coerceIn(0,max) ?: default
     private val life get()=bay.life
-    var zone=Zone.entries.getOrNull(n(0)-1)?.takeIf { life.room==null && !bay.atPier && bay.driving==null }
+    var zone=Zone.entries.getOrNull(n(0)-1)?.takeIf { life.room==null && !bay.atPier && (bay.driving==null || it.outside && read("roads")=="1") }
         private set
     val wilds=Wilds(this,read)
     val width get()=if(zone==Zone.WILDS) Wilds.WIDTH else 1800
     val height get()=if(zone==Zone.WILDS) Wilds.HEIGHT else 1200
-    var pos=Spot(n(1,810,width-60).coerceAtLeast(60).toFloat(),n(2,615,height-60).coerceAtLeast(95).toFloat())
+    var pos=if(read("roads")=="1" && zone?.outside==true)
+        Spot(n(1,810,width).toFloat(),n(2,615,height).toFloat())
+    else Spot(n(1,810,width-60).coerceAtLeast(60).toFloat(),n(2,615,height-60).coerceAtLeast(95).toFloat())
     var coat=Coat.entries[n(3,max=Coat.entries.lastIndex)]
     var story=n(4,max=12)
     var album=n(5,max=Int.MAX_VALUE)
@@ -55,12 +57,12 @@ internal class Wilderness(val bay:BayGame, read:(String)->String?) {
         stage,trades,wins,channel,choice,if(gate) 1 else 0,if(course==null) (vehicle?.ordinal ?: -1)+1 else 0,
         garage,clueDay,shiftCount,(carried?.ordinal ?: -1)+1).joinToString(",")+";"+wilds.snapshot()
 
-    private val road get()=zone==Zone.TOWN || zone==Zone.MEADOW || zone==Zone.WILDS
+    private val road get()=zone?.outside==true
     val season get()=Season.entries[((life.day-1)/3+seasonOffset)%3]
     val winter get()=zone==Zone.ALPINE || zone==Zone.WILDS && wilds.current.land==RangeLand.SNOW || (season==Season.FROST && zone?.indoors==false && zone?.water==false)
-    val swimming get()=zone==Zone.WILDS && vehicle==null && wilds.current.wet(pos) || zone==Zone.REEF || zone==Zone.BAY && pos.y>shore(pos.x) && course==null &&
-        !(pos.x in 823f..1069f && pos.y<855)
-    fun shore(x:Float)=655+73*sin(x/222)+33*cos(x/89)
+    val swimming get()=bay.driving==null && (zone==Zone.WILDS && vehicle==null && wilds.current.wet(pos) || zone==Zone.REEF || zone==Zone.BAY && pos.y>shore(pos.x) && course==null &&
+        !(pos.x in 823f..1069f && pos.y<855))
+    fun shore(x:Float)=max(655+73*sin(x/222)+33*cos(x/89),if(x>=1460) 709f else 595f)
     var online=listOf<Visitor>()
     var wave=0f
     var moving=false
@@ -86,7 +88,8 @@ internal class Wilderness(val bay:BayGame, read:(String)->String?) {
         private set
     val trails=TrailLife()
     private val bends=ArrayDeque<Spot>()
-    private fun walkTo(p:Spot) {
+    private var boarding:Ride?=null
+    internal fun walkTo(p:Spot) {
         val z=zone ?: return
         val end=z.walls.firstOrNull { it.contains(p) }?.corners?.minByOrNull { it.distance(p) } ?: p
         bends.clear()
@@ -111,7 +114,7 @@ internal class Wilderness(val bay:BayGame, read:(String)->String?) {
         if(z==g.z) return g
         return when(z) {
             Zone.PINES -> when(g.z) {
-                Zone.MEADOW -> Thing.BRIDGE
+                Zone.MEADOW -> Thing.VILLAGE
                 Zone.GROTTO,Zone.CANAL -> Thing.MINE
                 Zone.BAY,Zone.REEF -> Thing.BOAT
                 else -> Thing.VILLAGE
@@ -119,7 +122,7 @@ internal class Wilderness(val bay:BayGame, read:(String)->String?) {
             Zone.GROTTO -> if(g.z==Zone.CANAL) Thing.CAVE_DRAIN else Thing.CAVE_EXIT
             Zone.TOWN -> when(g.z) { Zone.CANAL -> Thing.SEWER; Zone.MEADOW -> Thing.FARM_ROAD; else -> Thing.FOREST }
             Zone.CANAL -> if(g.z==Zone.TOWN) Thing.DRAIN_EXIT else Thing.DRAIN_CAVE
-            Zone.MEADOW -> if(g.z==Zone.TOWN) Thing.MILL_ROAD else Thing.MEADOW_EXIT
+            Zone.MEADOW -> Thing.MILL_ROAD
             Zone.ALPINE -> Thing.PASS_EXIT
             Zone.WILDS -> null
             Zone.FLAT -> Thing.EXIT
@@ -135,7 +138,7 @@ internal class Wilderness(val bay:BayGame, read:(String)->String?) {
     val localJob get()=assignment?.takeIf { it.role.region==zone && course==null }
     val jobPos get()=localJob?.site?.stand
     val duty get()=localJob?.takeIf {
-        !resting && target==null && vehicle==null && pos.distance(it.site.stand)<it.reach
+        !resting && target==null && vehicle==null && bay.driving==null && pos.distance(it.site.stand)<it.reach
     }
     val challenge get()=duty!=null
     val objective get()=if(zone==Zone.WILDS) wilds.goal?.post else course?.target ?: jobPos ?: mark?.pos
@@ -159,6 +162,7 @@ internal class Wilderness(val bay:BayGame, read:(String)->String?) {
         alarm>0.2f -> "Tiptoe away from the ranger"
         hunger<18 -> "Hungry! Try the basket or open your bag"
         health<2 -> "Rest in a bed or visit First aid"
+        bay.driving!=null -> "${bay.driving?.title} • Follow the road signs"
         zone==Zone.WILDS -> wilds.hint
         shift!=null && jobPos==null -> "Work • ${shift!!.region.title}"
         jobPos!=null -> "${shift!!.title}  •  ${shift!!.actions[stage]}"
@@ -178,6 +182,7 @@ internal class Wilderness(val bay:BayGame, read:(String)->String?) {
     fun waveHello() { wave=2f; act(Motion.CHEER) }
     fun stop() {
         wilds.cancel()
+        boarding=null
         dash=false
         bends.clear()
         target=null; steering=false; action=null; task=false; moving=false
@@ -186,29 +191,34 @@ internal class Wilderness(val bay:BayGame, read:(String)->String?) {
         if(course==null) return
         course=null; vehicle=null; stop()
     }
-    fun leave() {
+    fun leave(crossing:Boolean=false) {
         if(zone==null) return
+        if(!crossing) bay.parkOnTrail()
         bay.play=null
         quitCourse(); pauseDuty()
         vehicle=null; zone=null; online=emptyList()
         sitting=false; theft=false; alarm=0f; chase=false
     }
+    fun join(z:Zone,here:Spot,ride:Vehicle?) {
+        zone=z
+        pos=here
+        vehicle=ride
+        grace=4f
+        trip=trip or (1 shl z.ordinal)
+        if(z==Zone.WILDS) wilds.arrive()
+    }
     fun enter(z:Zone,viaTrail:Boolean=false) {
         val from=zone.takeIf { viaTrail }
-        val transport=vehicle?.takeIf { viaTrail && road && (z==Zone.TOWN || z==Zone.MEADOW || z==Zone.WILDS) }
         leave()
         if(bay.atPier) bay.ferry(false)
         if(bay.life.room!=null) bay.leaveRoom()
         if(bay.driving!=null) bay.park()
         bay.stop()
         bay.field.enter()
-        zone=z
-        vehicle=transport
-        pos=if(z==Zone.WILDS) Spot(477f,5490f) else z.objects.firstOrNull { from!=null && it.destination==from }?.approach?.toward(Spot(900f,600f),110f)
+        val start=if(z==Zone.WILDS) Spot(477f,9090f) else z.objects.firstOrNull { from!=null && it.destination==from }?.approach
             ?: if(z==Zone.PINES) Spot(782f,624f) else Spot(900f,660f)
-        grace=4f
-        trip=trip or (1 shl z.ordinal)
-        bay.say(if(z==Zone.PINES && story==0) "Tap a basket, a door or the gold star" else z.title)
+        join(z,start,null)
+        bay.say(if(z==Zone.PINES && story==0) "East to Old Mill • South to town" else z.title)
     }
     fun approach(s:WildSite) {
         if(zone!=Zone.WILDS) return
@@ -227,7 +237,7 @@ internal class Wilderness(val bay:BayGame, read:(String)->String?) {
     }
     private fun walk(o:Thing) {
         stop(); sitting=false
-        action=o; walkTo(o.approach)
+        action=o; walkTo(WorldRoads.road(o)?.edge ?: o.approach)
         bay.say(o.title(this))
     }
     fun tap(p:Spot) {
@@ -235,11 +245,31 @@ internal class Wilderness(val bay:BayGame, read:(String)->String?) {
         bay.play=null
         stop(); sitting=false
         if(course!=null) return
-        if(z==Zone.WILDS) wilds.hit(p)?.let { approach(it);return }
         localJob?.let { j ->
             if(p.distance(j.site.stand)<71 || j.takes(j.site.here(p))) {
                 walkTo(j.site.stand); task=true; return
             }
+        }
+        WorldRoads.at(z).firstOrNull { it.touches(p) || it.ahead(p)>0 && it.along(p)<148 }?.let {
+            walk(it.sign!!)
+            return
+        }
+        if(bay.driving==null && vehicle==null) {
+            bay.parked.entries.firstOrNull { (_,car) -> car.zone==z && car.point.distance(p)<84 }?.let {
+                boarding=it.key
+                walkTo(it.value.point)
+                return
+            }
+        }
+        if(z==Zone.WILDS) {
+            val crossing=Wilds.at(p)
+            if(crossing.town.hit(p)) {
+                walk(Thing.BLOOM_ROAD)
+                bends.addAll(crossing.routeToTown())
+                bay.say("Following the road to Bloom Hill • Drag to steer")
+                return
+            }
+            wilds.hit(p)?.let { approach(it);return }
         }
         if(shift==null && course==null) {
             shiftSigns.firstOrNull { it.job.region==z && it.at.distance(p)<44 }?.let { hire(it.job);return }
@@ -262,7 +292,8 @@ internal class Wilderness(val bay:BayGame, read:(String)->String?) {
         val d=hypot(x,y).coerceAtLeast(1f)
         dash=d>113 && !bay.field.quiet && !swimming && vehicle==null && hunger>0
         steering=true
-        target=bound(Spot(pos.x+x*85/d,pos.y+y*85/d))
+        val next=Spot(pos.x+x*85/d,pos.y+y*85/d)
+        target=if(road) next else bound(next)
     }
     private fun notice(msg:String)=life.notice(msg)
     private fun win(msg:String,coins:Int=12,job:Boolean=false) {
@@ -317,6 +348,7 @@ internal class Wilderness(val bay:BayGame, read:(String)->String?) {
     }
     private fun work() {
         val j=shift ?: return
+        bay.parkOnTrail()
         vehicle=null; coat=j.coat; motion=Motion.REST; sitting=false
         face=1f; resting=false
         bay.messageTime=0f
@@ -384,6 +416,8 @@ internal class Wilderness(val bay:BayGame, read:(String)->String?) {
         win(if(camp) "Happy campers!" else "Fresh pies sold!",if(adDay==life.day) 40 else 20)
     }
     private fun use(o:Thing,worked:Boolean=false,authorized:Int=0) {
+        WorldRoads.road(o)?.let { bay.crossSign(it);return }
+        bay.parkOnTrail()
         act(Motion.REACH)
         val price=when(o) {
             Thing.FLATS -> if(owns and 4==0) 32 else 0
@@ -426,7 +460,6 @@ internal class Wilderness(val bay:BayGame, read:(String)->String?) {
         }
         when(o) {
             Thing.CABIN -> bay.enterTrailCabin()
-            Thing.ROAD,Thing.RETURN -> leave()
             Thing.PORT -> { leave(); bay.goInside(Room.DOCK) }
             Thing.BASKET -> {
                 if(gathered!=life.day) { gathered=life.day; picked=0 }
@@ -569,7 +602,7 @@ internal class Wilderness(val bay:BayGame, read:(String)->String?) {
         val to=if(chase) pos else patrol
         if(abs(to.x-guard.x)>1) look=if(to.x>guard.x) 1 else -1
         guard=guard.toward(to,dt*(if(chase) 220 else 125))
-        val seen=grace<=0 && !hidden && (moving || theft) && (coat==Coat.WILD || theft) &&
+        val seen=grace<=0 && bay.driving==null && vehicle==null && !hidden && (moving || theft) && (coat==Coat.WILD || theft) &&
             ((pos.x-guard.x)*look>0 && distance<(if(bay.field.quiet) 149f else 307f) || distance<80)
         alarm=(alarm+dt*when {
             hidden -> -2.6f
@@ -579,7 +612,7 @@ internal class Wilderness(val bay:BayGame, read:(String)->String?) {
         }).coerceIn(0f,1f)
         if(alarm>=1f) chase=true
         if(alarm==0f) { chase=false; if(distance>400 || hidden) theft=false }
-        if(chase && distance<67 && !hidden) {
+        if(chase && distance<67 && !hidden && bay.driving==null && vehicle==null) {
             if(theft) carried?.let { life.give(it); carried=null }
             bay.stop(); theft=false; alarm=0f; chase=false; grace=6f
             pos=Spot(549f,573f); sitting=false; act(Motion.GASP)
@@ -609,14 +642,26 @@ internal class Wilderness(val bay:BayGame, read:(String)->String?) {
         hunger=max(0f,hunger-dt*(if(moving) 0.37f else 0.17f))
         val before=pos
         val race=course
-        val speed=vehicle?.speed ?: when {
+        val speed=bay.driving?.speed ?: vehicle?.speed ?: when {
+            task && !bay.field.quiet -> 490f
             bay.field.quiet -> 139f
             swimming || hunger<=0 || health==1 || zone==Zone.PINES && inCreek(pos) -> 179f
             dash -> 395f
             else -> 272f
         }
         val aim=bends.firstOrNull() ?: target
-        val next=aim?.let { pos.toward(it,speed*dt) } ?: pos
+        var next=aim?.let { pos.toward(it,speed*dt) } ?: pos
+        if(steering && race==null && road) {
+            val here=WorldRoads.land(zone)!!
+            if(next.x<0 || next.y<0 || next.x>=width || next.y>=height) {
+                val dest=WorldRoads.adjacent(here,next)
+                if(dest!=null) {
+                    val p=dest.local(here.global(next))
+                    if(dest.zone!=null || BayMap.open(p)) return bay.cross(dest,p)
+                }
+                next=Spot(next.x.coerceIn(0f,width-1f),next.y.coerceIn(0f,height-1f))
+            }
+        }
         pos=when {
             race!=null && !race.aiming -> race.slide(pos,dt)
             steering && zone!!.walls.any { it.contains(next) } -> {
@@ -637,6 +682,7 @@ internal class Wilderness(val bay:BayGame, read:(String)->String?) {
             heading=atan2(pos.y-before.y,pos.x-before.x)*180/PI.toFloat()
             if(abs(pos.x-before.x)>0.01f) face=if(pos.x<before.x) -1f else 1f
             stride+=d/21
+            if(steering && bay.driving!=null) bay.friends.drove(d)
             if(vehicle!=null && race==null) {
                 fuel=max(0f,fuel-d/117)
                 if(fuel==0f) { vehicle=null; notice("Out of fuel • Visit Old Mill") }
@@ -656,6 +702,17 @@ internal class Wilderness(val bay:BayGame, read:(String)->String?) {
             }
             return
         }
+        // Cross the threshold once. Arrivals stand outside the trigger so
+        // leaving the stick alone after a crossing cannot bounce us back.
+        if(steering && moving && vehicle==null && bay.driving==null) {
+            zone!!.objects.firstOrNull { o ->
+                when {
+                    o!=Thing.CABIN && (o.destination==null || WorldRoads.road(o)!=null) -> false
+                    o.icon==Shape.HOUSE -> pos.y<before.y && abs(pos.x-o.pos.x)<54 && pos.y-o.pos.y in 17f..51f
+                    else -> before.distance(o.pos)>=52 && pos.distance(o.pos)<52
+                }
+            }?.let { stop();use(it);return }
+        }
         if(resting && jobPos?.let { pos.distance(it)>161 }==true) resting=false
         trails.advance(this,before,dt)
         if(zone==Zone.WILDS) wilds.arrive()
@@ -663,11 +720,14 @@ internal class Wilderness(val bay:BayGame, read:(String)->String?) {
         if(grace<=0 && ((zone==Zone.CANAL && story<7 && pos.distance(Thing.LEAK.pos)<60) ||
             (zone==Zone.REEF && pos.distance(Spot(912f,685f))<80))) { hurt(); return }
         if(!steering && target==pos) {
+            if(bay.continueAcross()) return
             val o=action
             val duty=task
             val survey=wilds.pending
+            val car=boarding
             stop()
-            if(survey!=null) { wilds.use(survey);return }
+            if(car!=null) return bay.drive(car)
+            if(survey!=null) { bay.parkOnTrail();wilds.use(survey);return }
             if(duty && o!=null) { use(o);commute() }
             else if(duty) work() else if(o!=null) use(o)
         }

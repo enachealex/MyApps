@@ -66,6 +66,16 @@ every family, who each choose when to install it.
   Saved also has their **History**. Anything blocked since it was saved or watched drops out of both.
 - **Play** opens *Lantern Bay*. New players start at Cedar Hollow. Pause and choose **Back to
   KidView videos**, or use Android Back, to return to the video library.
+- **Explore from home** by holding a drag to steer, or tap a green sign to follow
+  the road. Drag again at any time to take over. Use **Call car** for a longer trip
+  and **Park** to get out. Tap a parked car to climb back in.
+  - From Cedar Hollow, go west for Otter Island, north for Cloud Pass or south
+    across the wooden bridge for town. Head east through Old Mill and Honeyfield
+    to reach the Wilds. The northbound roads from Bloom Hill and Kite Ridge
+    also lead into the Wilds.
+  - Park to walk through doors, enter Echo Cavern, explore the drains or dive
+    at Otter Island. At Harbor, walk onto Lantern Quay and follow the **Pebble
+    Pier** sign to the ferry. Follow **Quay** for the return trip.
 - **Backpack** opens when you tap the orange bag by the coin count or on Moss's back.
   Pull an item out of its labeled pocket. Tap the orange bag to switch items, or touch
   the ground outside the item to put it down and walk away.
@@ -78,9 +88,10 @@ every family, who each choose when to install it.
   - **Phone** holds the town directory. Tap a neighbor to visit them, or call once
     you've become friends. This toy phone only reaches characters inside the game.
 - **The Wilds** span 64 connected outdoor areas in eight regions. Each area is as
-  large as Cedar Hollow. Follow the sign north of the vegetable patch in Honeyfield,
-  or drag the map out of the backpack and tap **Wilds**. Choose a region and drop
-  the pin on a landmark. For distant stops the shuttle leaves you on the path.
+  large as Cedar Hollow. Tap the **Town** sign at any crossroads to follow the
+  winding roads back to Bloom Hill. For a shortcut, pull out the map and tap
+  **Wilds**. Choose a region and drop the pin on a landmark. For distant stops
+  the shuttle leaves you on the path.
   - Follow the dirt roads on foot or ride a trail bike after passing the driving test.
     The world scrolls continuously across the region boundaries. Take a friend or pet along.
   - Tap the gold star or **Trail** to approach a landmark. Spin a mill, follow a

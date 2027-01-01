@@ -49,7 +49,7 @@ internal object BayMap {
     fun district(p: Spot) = rows.getValue((p.y/1080).toInt().coerceIn(0,2))[(p.x/1520).toInt().coerceIn(0,4)]
 
     fun open(p: Spot): Boolean {
-        if (p.x !in 74f..WIDTH-74f || p.y !in 96f..3090f) return false
+        if (p.x !in 74f..WIDTH-74f || p.y !in 0f..3090f) return false
         val place = district(p)
         val dx = p.x - place.point.x
         val dy = p.y - place.point.y
@@ -65,7 +65,7 @@ internal object BayMap {
     fun onRoad(p: Spot): Boolean {
         val center = district(p).point
         return (p.x in 165f..WIDTH-182f && abs(p.y-center.y) < 83) ||
-            (p.y in 210f..3017f && abs(p.x-(center.x+344)) < 83)
+            (p.y in 0f..3017f && abs(p.x-(center.x+344)) < 83)
     }
 
     /** Pull off both lanes, including the cross street at an intersection. */

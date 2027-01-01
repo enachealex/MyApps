@@ -9,31 +9,35 @@ import androidx.core.graphics.createBitmap
 import kotlin.math.*
 import kotlin.random.Random
 
-/** One reusable background. Moving actors, lighting, water and usable objects are separate. */
+/** Four valley tiles suffice at the busiest junction. The Wilds are always
+ * culled against the actual camera and never allocated as a single bitmap. */
 internal class ValleyLandscape {
-    private var key=-1
-    private val ground by lazy { createBitmap(1800,1200,Bitmap.Config.RGB_565) }
-    fun paint(a:PierArt,w:Wilderness)=with(a) {
-        val z=w.zone ?: return@with
+    private val grounds=android.util.LruCache<Int,Bitmap>(4)
+    fun base(a:PierArt,w:Wilderness,z:Zone)=with(a) {
         if(z==Zone.WILDS) {
             wildTerrain(w)
-            scenery(w,z)
-            return@with
+        } else {
+            val k=z.ordinal*100+w.season.ordinal*10+w.decor
+            val ground=grounds.get(k) ?: createBitmap(1800,1200,Bitmap.Config.RGB_565).also {
+                PierArt(Canvas(it)).land(w,z)
+                grounds.put(k,it)
+            }
+            c.drawBitmap(ground,0f,0f,null)
         }
-        val k=z.ordinal*100+w.season.ordinal*10+w.decor
-        if(key!=k) {
-            PierArt(Canvas(ground)).land(w,z)
-            key=k
+    }
+    fun paint(a:PierArt,w:Wilderness)=with(a) {
+        val z=w.zone ?: return@with
+        if(!z.outside) {
+            c.drawColor((if(z.water) 0x267f89 else z.top) or 0xff000000.toInt())
+            base(a,w,z)
         }
-        c.drawColor((if(z.water) 0x267f89 else z.top) or 0xff000000.toInt())
-        c.drawBitmap(ground,0f,0f,null)
         scenery(w,z)
     }
 }
 
 private fun PierArt.land(w:Wilderness,z:Zone) {
     val r=Random(395+z.ordinal)
-    val snow=w.winter
+    val snow=z==Zone.ALPINE || w.season==Season.FROST && !z.water && !z.indoors
     val fall=w.season==Season.LEAVES
     val base=if(snow) 0xdde9e6 else z.ground
     c.drawPaint(Paint().apply {
@@ -79,7 +83,7 @@ private fun PierArt.land(w:Wilderness,z:Zone) {
             this.color=color or 0xff000000.toInt()
         })
     }
-    if(z==Zone.PINES || z==Zone.MEADOW || z==Zone.ALPINE) {
+    if(z==Zone.ALPINE) {
         for(d in listOf(22,0)) {
             val tint=if(snow) { if(d==0) 0xf5f6e9 else 0xc0d7d9 }
                 else if(d==0) 0xe8c88b else 0xc2aa6c
@@ -89,17 +93,17 @@ private fun PierArt.land(w:Wilderness,z:Zone) {
             route(68+d,tint,1147,714,1246,500,1234,351,1330,198)
             route(73+d,tint,918,635,1000,877,1129,1058,1170,1270)
         }
-        if(z==Zone.MEADOW) for(i in 0..6) {
+    }
+    if(z==Zone.MEADOW) for(i in 0..6) {
             val x=1040+i*93
             line(x,202,x+69,492,64,0xae7147)
             for(j in 0..5) oval(x+11*j,204+j*53,22,14,0x678740)
         }
-        if(z==Zone.ALPINE) {
+    if(z==Zone.ALPINE) {
             oval(1102,705,466,298,WHITE)
             oval(1102,705,442,280,0x9acbd4)
             for(i in 0..11) line(870+i*34,530+i*29,981+i*34,483+i*29,6,WHITE,106)
         }
-    }
     if(z==Zone.TOWN) {
         for(i in 0..2) for(j in 0..1) {
             val x=40+i*590
@@ -165,6 +169,8 @@ private fun PierArt.land(w:Wilderness,z:Zone) {
     for((x,y) in clusters) repeat(7) {
         val px=x+r.nextInt(-144,145)
         val py=y+r.nextInt(-88,93)
+        // Border trees belong to both landscapes and are drawn after the tiles.
+        if(z.outside && (px !in 112..1688 || py !in 225..1164)) return@repeat
         if(z.objects.any { abs(it.pos.x-px)<113 && py-it.pos.y in -28f..205f }) return@repeat
         at(px,py,r.nextInt(56,131)/100f) {
             when {
@@ -225,6 +231,7 @@ private fun PierArt.land(w:Wilderness,z:Zone) {
             for(i in -1..1) box(-101,i*31-8,202,15,0,CREAM,142)
         }
     }
+    thruRoads(z)
 }
 
 internal fun PierArt.fern() {
@@ -295,8 +302,9 @@ private fun PierArt.scenery(w:Wilderness,z:Zone) {
     run {
         z.objects.forEach { o ->
             if(foreground(o)) return@forEach
-            at(o.pos.x,o.pos.y) { propAt(o.icon,o,w) }
+            if(WorldRoads.road(o)==null) at(o.pos.x,o.pos.y) { propAt(o.icon,o,w) }
         }
+        roadSigns(w.bay,z)
         job?.let { j ->
             val a=j.site
             at(a.x,a.y,a.size) { shiftProps(w,j) }
@@ -326,12 +334,18 @@ private fun PierArt.scenery(w:Wilderness,z:Zone) {
             box(-34,-101,68,13,5,0x0a9996)
             at(0,-199) { plaque(if(v.wave) "Hello!" else "Explorer",true) }
         }
-        w.bay.life.pet?.let { at(p.x-96*w.face,p.y+16,0.83f) { companion(it,t,w.bay.life.hearts) } }
-        w.bay.friends.pal?.person?.let { at(p.x+105,p.y-5,0.93f) { person(it,t,posed=true) } }
+        if(w.bay.driving==null) w.bay.life.pet?.let { at(p.x-96*w.face,p.y+16,0.83f) { companion(it,t,w.bay.life.hearts) } }
+        if(w.bay.driving==null) w.bay.friends.pal?.person?.let { at(p.x+105,p.y-5,0.93f) { person(it,t,posed=true) } }
     }
     if(game!=null && game.height>0) oval(p.x,p.y+11,86,22,INK,94)
     if(!w.bay.skiing && w.duty?.driving!=true) at(p.x,p.y-(game?.height ?: 0f),angle=-(game?.height ?: 0f)*0.19f*w.face) {
-        if(w.vehicle!=null) {
+        val ride=w.bay.driving
+        if(ride!=null) {
+            car(ride,w.heading,true,w.bay.moss,t,w.bay.friends.pal?.person)
+            w.bay.life.pet?.let { at(0,0,angle=w.heading) {
+                at(-39,0,0.48f,-w.heading) { companion(it,t,w.bay.life.hearts) }
+            } }
+        } else if(w.vehicle!=null) {
             c.scale(w.face,1f)
             transport(w,w.vehicle!!)
         } else {
@@ -352,7 +366,7 @@ private fun PierArt.scenery(w:Wilderness,z:Zone) {
     run {
         z.objects.forEach { o ->
             if(foreground(o))
-                at(o.pos.x,o.pos.y) { propAt(o.icon,o,w) }
+                if(WorldRoads.road(o)==null) at(o.pos.x,o.pos.y) { propAt(o.icon,o,w) }
         }
         if(w.shift==null && game==null && w.bay.play==null) for(s in shiftSigns) {
             if(s.job.region==z) at(s.at.x,s.at.y) {

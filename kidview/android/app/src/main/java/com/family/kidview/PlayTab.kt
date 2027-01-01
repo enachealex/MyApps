@@ -161,7 +161,7 @@ private fun LanternBay(api: Api, active: Boolean, onVideos:()->Unit) {
         coins = bay.coins
         near = bay.near
         district = bay.district
-        car = bay.carNearby
+        car = if(zone==null) bay.carNearby else bay.trailCarNearby
         driving = bay.driving
         job = bay.job
         beach = bay.atPier
@@ -373,9 +373,12 @@ private fun LanternBay(api: Api, active: Boolean, onVideos:()->Unit) {
                 when {
                     course!=null -> FieldButton("Finish early",false) { depart { wild.quitCourse() } }
                     woods -> {
-                        if(ride!=null) FieldButton("Park",false) { depart { wild.vehicle=null } }
+                        if(driving!=null) FieldButton("Park",false) { depart { bay.park() } }
+                        else if(ride!=null) FieldButton("Park",false) { depart { wild.vehicle=null } }
                         else FieldButton(if(sneaking) "Walk" else "Sneak",sneaking) { bay.field.toggleQuiet(); updateHud() }
-                        if(zone==Zone.WILDS && ride==null && wild.license && wild.fuel>0)
+                        if(zone?.outside==true && ride==null && driving==null)
+                            FieldButton(if(car==null) "Call car" else "Drive",false) { depart { bay.toggleRide() } }
+                        if(zone==Zone.WILDS && ride==null && driving==null && wild.license && wild.fuel>0)
                             FieldButton("Ride",false) { depart { wild.stop();wild.vehicle=Vehicle.BIKE } }
                         Spacer(Modifier.weight(1f))
                         if(!challenge) DockButton(if(zone==Zone.WILDS) if(wild.wilds.count==64) "Gate" else "★  Trail" else if(wild.shift!=null) "Work" else if(wild.goal!=null) "★  Clue" else "Journal") {
@@ -457,6 +460,7 @@ private fun LanternBay(api: Api, active: Boolean, onVideos:()->Unit) {
                             Note("Bounce the ball three times to meet a turtle. Your best is ${game.record}.")
                         } else {
                             Note(if (bay.moss) "Playing as Moss the sasquatch" else "Playing as Pip the crab")
+                            Note("Follow road signs on foot or by car. From Cedar Hollow, head east for Old Mill and the Wilds, south for town, north for snow and west for the island.")
                             Note("Tap a gold badge or a district’s activity sign to work. Drag to steer. Go guides you to a stop. You handle the tools.")
                             Note("Open the orange pack and drag out the map, journal or phone. Drag a snack to your character or pet. Tap the wrench for tools.")
                             Note("Drag the pin to a destination. Swipe the map to switch regions. Turn the journal pages for story clues, projects and collectibles.")
